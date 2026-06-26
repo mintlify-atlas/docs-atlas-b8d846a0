@@ -1,7 +1,7 @@
 ---
 title: "Scheduling and Delaying Messages in Broccoli"
 sidebarTitle: "Scheduling"
-description: "Delay message delivery or schedule messages for a future timestamp using Broccoli's PublishOptions. Covers Redis and RabbitMQ scheduling setup."
+description: "Delay message delivery or schedule messages for a future timestamp using Broccoli's PublishOptions. Includes details on using time::Duration and time::OffsetDateTime, and backend requirements for Redis and RabbitMQ (including the delayed_message_exchange plugin)."
 ---
 
 Broccoli Queue lets you postpone message delivery using the `PublishOptions` struct.  Both relative delays and absolute timestamps are supported, but the underlying broker must be able to hold the message until the scheduled time.

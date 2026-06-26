@@ -1,88 +1,107 @@
 ---
 title: "BroccoliQueue: The Central Queue Interface"
 sidebarTitle: "Queue"
-description: "BroccoliQueue is the main entry point for all publish and consume operations in Broccoli. Learn how the queue is built, configured, and used."
+description: "BroccoliQueue is the main entry point for all publish and consume operations in Broccoli. Learn how the queue is built, configured, and used across all broker backends."
 ---
 
-BroccoliQueue is the core abstraction that lets you publish messages to a broker and consume them from workers. It hides the differences between Redis, RabbitMQ, and SurrealDB back‑ends behind a unified async API, so you can switch back‑ends without changing your application code.
+`BroccoliQueue` is the core abstraction that lets you publish messages to a broker and consume them from worker processes. It hides the differences between Redis, RabbitMQ, and SurrealDB backends behind a unified async API, so you can switch backends without changing your application code.
 
-<Steps>
-  <Step>Configure a broker URL (e.g. `redis://127.0.0.1/0`, `amqp://guest:guest@localhost:5672/`, or `ws://localhost:8000`).</Step>
-  <Step>Use the builder pattern to set optional features such as connection pooling, retry behaviour, or message scheduling.</Step>
-  <Step>Call `.build().await` to obtain a `BroccoliQueue` instance.</Step>
-  <Step>Publish and consume messages using the queue methods.</Step>
-</Steps>
+## Builder Pattern
 
-### Builder pattern
+Every `BroccoliQueue` is created through the builder returned by `BroccoliQueue::builder()`. The builder accepts a broker URL and optional configuration, then establishes the connection when you call `.build().await`.
 
 ```rust
-use broccoli_queue::queue::{BroccoliQueue, BroccoliQueueBuilder, RetryStrategy};
+use broccoli_queue::queue::{BroccoliQueue, RetryStrategy};
 
-let retry = RetryStrategy::new().with_attempts(5).retry_failed(true);
+let retry = RetryStrategy::new().with_attempts(5);
 
-let queue = BroccoliQueueBuilder::new("redis://127.0.0.1/0")
-    .pool_connections(8)                              // pool size
-    .failed_message_retry_strategy(retry)               // retry configuration
-    .enable_scheduling(true)                           // delayed delivery
+let queue = BroccoliQueue::builder("redis://127.0.0.1:6379")
+    .pool_connections(8)
+    .failed_message_retry_strategy(retry)
+    .enable_scheduling(true)
     .build()
-    .await?;                                           // Result<BroccoliQueue, BroccoliError>
+    .await?;
 ```
 
-#### Builder methods
+### Builder Methods
 
-| Method | Description |
-| ------ | ----------- |
-| `pool_connections(u8)` | Sets the number of connections kept in the internal connection pool. |
-| `failed_message_retry_strategy(RetryStrategy)` | Supplies a `RetryStrategy` that controls how failed messages are re‑tried. |
-| `enable_scheduling(bool)` | When `true`, messages can be published with a delay or a scheduled timestamp. |
+| Method | Type | Description |
+| ------ | ---- | ----------- |
+| `pool_connections(u8)` | `const fn` | Sets the number of connections in the internal connection pool. Default is 10. |
+| `failed_message_retry_strategy(RetryStrategy)` | `const fn` | Supplies a `RetryStrategy` controlling how failed messages are retried. |
+| `enable_scheduling(bool)` | `const fn` | When `true`, messages can be published with a delay or scheduled timestamp. |
+| `build()` | `async fn` | Connects to the broker and returns `Result<BroccoliQueue, BroccoliError>`. |
 
-### Queue lifecycle
+For SurrealDB, use `BroccoliQueue::builder_with(db)` to pass an existing `Surreal<Any>` connection:
 
-1. **Create** – Build the queue as shown above. The builder creates a `BrokerConfig` and connects to the chosen broker.
-2. **Publish** – `queue.publish(topic, disambiguator, &payload, options).await?` sends a message.
-3. **Consume** – `queue.consume::<T>(topic, Some(options)).await?` blocks until a message arrives and deserialises it into a `BrokerMessage<T>`.
-4. **Acknowledge / Reject** – After processing, call `queue.acknowledge(topic, msg).await?` or `queue.reject(topic, msg).await?`.
+```rust
+// SurrealDB feature only
+let queue = BroccoliQueue::builder_with(db)
+    .failed_message_retry_strategy(RetryStrategy::default())
+    .build()
+    .await?;
+```
 
-### Cloning
+## Queue Lifecycle
 
-`BroccoliQueue` implements `Clone`. Internally it holds an `Arc<dyn Broker>`, so cloning the queue is cheap and shares the same underlying broker connection across all clones.
+1. **Create** — Build the queue with a broker URL. The builder creates a `BrokerConfig` and connects.
+2. **Publish** — `queue.publish(topic, disambiguator, &payload, options).await?` sends a message.
+3. **Consume** — `queue.consume::<T>(topic, Some(options)).await?` blocks until a message arrives and deserializes it into a `BrokerMessage<T>`.
+4. **Acknowledge / Reject** — After processing, call `queue.acknowledge(topic, msg).await?` or `queue.reject(topic, msg).await?`.
+
+## Cloning
+
+`BroccoliQueue` implements `Clone`. Internally it wraps an `Arc<Box<dyn Broker>>`, so cloning is cheap and all clones share the same underlying broker connection pool.
 
 ```rust
 let q1 = queue.clone();
-let q2 = queue.clone(); // both use the same broker connection
+let q2 = queue.clone(); // all three share the same pool
 ```
 
-### Full build examples for each backend
+## Full Build Examples
 
 <CodeGroup>
-  <CodeTab label="Redis">
-```rust
-let queue = BroccoliQueueBuilder::new("redis://127.0.0.1/0")
-    .pool_connections(8)
+
+```rust Redis
+use broccoli_queue::queue::BroccoliQueue;
+
+let queue = BroccoliQueue::builder("redis://localhost:6379")
+    .pool_connections(10)
     .build()
     .await?;
 ```
-  </CodeTab>
-  <CodeTab label="RabbitMQ">
-```rust
-let queue = BroccoliQueueBuilder::new("amqp://guest:guest@localhost:5672/")
+
+```rust RabbitMQ
+use broccoli_queue::queue::BroccoliQueue;
+
+let queue = BroccoliQueue::builder("amqp://guest:guest@localhost:5672")
     .pool_connections(4)
-    .enable_scheduling(true) // requires the delayed‑exchange plugin on RabbitMQ
+    .enable_scheduling(true) // requires delayed-exchange plugin
     .build()
     .await?;
 ```
-  </CodeTab>
-  <CodeTab label="SurrealDB">
-```rust
-let db = surrealdb::Surreal::new("memory").await?;
-let queue = BroccoliQueueBuilder::new_with_surrealdb(db)
-    .pool_connections(2)
+
+```rust SurrealDB (URL)
+use broccoli_queue::queue::BroccoliQueue;
+
+let queue = BroccoliQueue::builder("mem://")
+    .failed_message_retry_strategy(Default::default())
     .build()
     .await?;
 ```
-  </CodeTab>
+
+```rust SurrealDB (existing connection)
+use broccoli_queue::queue::BroccoliQueue;
+use surrealdb::{engine::any::Any, Surreal};
+
+let db: Surreal<Any> = Surreal::new("mem://").await?;
+let queue = BroccoliQueue::builder_with(db)
+    .build()
+    .await?;
+```
+
 </CodeGroup>
 
 <Note>
-The optional `management` feature (enabled with `features = ["management"]` in `Cargo.toml`) adds the `queue_status()` method, which returns a `QueueStatus` struct containing size, pending, and processing counts for a given topic.
+The optional `management` feature (`features = ["redis", "management"]` in `Cargo.toml`) adds the `queue_status()` method, which returns a `QueueStatus` struct containing size, processing, and failed counts for a given topic.
 </Note>

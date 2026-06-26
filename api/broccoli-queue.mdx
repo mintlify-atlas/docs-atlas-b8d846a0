@@ -1,7 +1,7 @@
 ---
-title: "BroccoliQueue API Reference"
+title: "BroccoliQueue API reference – Rust async message queue"
 sidebarTitle: "BroccoliQueue"
-description: "Complete API reference for BroccoliQueue — Broccoli's main queue struct. Documents the builder pattern, publish, consume, process_messages, and management methods."
+description: "Comprehensive API reference for BroccoliQueue, the main struct of the Broccoli async message queue library. Shows builder, publishing, consuming, processing helpers, and management methods."
 ---
 
 BroccoliQueue is the primary entry point for interacting with a message broker. It provides a fluent builder API for configuration and a rich set of async methods for publishing, consuming, and processing messages.
@@ -21,7 +21,7 @@ Creates a new `BroccoliQueueBuilder` initialized with the supplied broker URL.
 | <ParamField>`pool_connections(connections: u8) -> Self`</ParamField> | Sets the size of the connection pool. |
 | <ParamField>`failed_message_retry_strategy(strategy: RetryStrategy) -> Self`</ParamField> | Configures how failed messages are retried. |
 | <ParamField>`enable_scheduling(enable_scheduling: bool) -> Self`</ParamField> | Enables or disables message scheduling. |
-| <ParamField>`build() -> Result<BroccoliQueue, BroccoliError>`</ParamField> | Asynchronously builds the `BroccoliQueue`. |
+| <ParamField>`build(self) -> Result<BroccoliQueue, BroccoliError>`</ParamField> | Asynchronously builds the `BroccoliQueue`. |
 | <ParamField>`builder_with(db: Surreal<Any>) -> BroccoliQueueBuilder`</ParamField> | Creates a builder using an existing SurrealDB connection (surrealdb feature only). |
 
 ### Example

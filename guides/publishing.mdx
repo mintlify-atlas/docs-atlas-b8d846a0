@@ -1,15 +1,13 @@
 ---
-title: "Publishing Messages with Broccoli Queue"
+title: "Publishing Messages with Broccoli – Options & Scheduling"
 sidebarTitle: "Publishing"
 description: "Learn how to publish single messages, batch messages, and use PublishOptions to set priority, TTL, delay, and scheduled delivery time in Broccoli."
 ---
 
 Publishing is the first step in using **Broccoli Queue**.  The crate provides a thin, async‑friendly API that works the same across Redis, RabbitMQ and SurrealDB back‑ends.
 
-### Single‑message publish
-
 ```rust
-use broccoli_queue::{queue::BroccoliQueue, PublishOptions};
+use broccoli_queue::queue::{BroccoliQueue, PublishOptions};
 
 let payload = JobPayload { /* … */ };
 let published = queue
@@ -27,7 +25,7 @@ let published = queue
 let jobs = vec![job1, job2];
 let published = queue
     .publish_batch("jobs", None, jobs, None)
-    .await?; // Vec<BrokerMessage<JobPayload>>
+    .await?; // `Vec<BrokerMessage<JobPayload>>`
 ```
 
 ### PublishOptions – fine‑grained control

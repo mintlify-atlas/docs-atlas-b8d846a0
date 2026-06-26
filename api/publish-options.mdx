@@ -1,7 +1,7 @@
 ---
-title: "PublishOptions API Reference"
+title: "PublishOptions — Options for publishing messages in Broccoli"
 sidebarTitle: "PublishOptions"
-description: "API reference for PublishOptions and PublishOptionsBuilder. Documents TTL, message priority, delivery delay, and scheduled_at for Broccoli messages."
+description: "Detailed API reference for PublishOptions and its builder in the Broccoli async message queue library. Explains TTL, priority, delay, and scheduled_at fields, their types, defaults, and how to configure them for message publishing."
 ---
 
 `PublishOptions` controls optional delivery parameters for messages such as time‑to‑live, priority, and scheduling.
@@ -10,10 +10,10 @@ description: "API reference for PublishOptions and PublishOptionsBuilder. Docume
 
 | Field | Type | Description |
 |---|---|---|
-| <ResponseField>`ttl: Option<Duration>`</ResponseField> | Optional time‑to‑live after which the message is discarded. |
+| <ResponseField>`ttl: Option<time::Duration>`</ResponseField> | Optional time‑to‑live after which the message is discarded. |
 | <ResponseField>`priority: Option<u8>`</ResponseField> | Optional priority (1 = highest, 5 = lowest). Defaults to `5` if `None`. |
-| <ResponseField>`delay: Option<Duration>`</ResponseField> | Optional relative delay before the message becomes available. |
-| <ResponseField>`scheduled_at: Option<OffsetDateTime>`</ResponseField> | Optional absolute time when the message should be delivered. |
+| <ResponseField>`delay: Option<time::Duration>`</ResponseField> | Optional relative delay before the message becomes available. |
+| <ResponseField>`scheduled_at: Option<time::OffsetDateTime>`</ResponseField> | Optional absolute time when the message should be delivered. |
 
 All fields default to `None`, meaning no TTL, lowest priority, and immediate delivery.
 
@@ -25,9 +25,9 @@ All fields default to `None`, meaning no TTL, lowest priority, and immediate del
 
 | Method | Description |
 |---|---|
-| <ParamField>`ttl(duration: Duration) -> Self`</ParamField> | Sets the TTL. |
-| <ParamField>`delay(duration: Duration) -> Self`</ParamField> | Sets a relative delay. |
-| <ParamField>`schedule_at(time: OffsetDateTime) -> Self`</ParamField> | Sets an absolute delivery time. |
+| <ParamField>`ttl(duration: time::Duration) -> Self`</ParamField> | Sets the TTL. |
+| <ParamField>`delay(duration: time::Duration) -> Self`</ParamField> | Sets a relative delay. |
+| <ParamField>`schedule_at(time: time::OffsetDateTime) -> Self`</ParamField> | Sets an absolute delivery time. |
 | <ParamField>`priority(priority: u8) -> Self`</ParamField> | Sets the priority; panics if not in `1..=5`. |
 | <ParamField>`build() -> PublishOptions`</ParamField> | Consumes the builder and returns a `PublishOptions` instance. |
 
@@ -65,5 +65,5 @@ let opts = PublishOptions::builder()
 </Tip>
 
 <Warning>
-Both `delay` and `scheduled_at` require that the queue be built with `enable_scheduling(true)`. Otherwise they are ignored.
+Both `delay` and `schedule_at` require that the queue be built with `enable_scheduling(true)`. Otherwise they are ignored.
 </Warning>

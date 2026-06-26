@@ -1,81 +1,91 @@
 ---
 title: "Redis Backend for Broccoli Queue"
 sidebarTitle: "Redis"
-description: "Configure Broccoli to use Redis as the message broker backend. Supports connection pooling via bb8, sorted-set priority queues, scheduling, and fairness."
+description: "Configure Broccoli to use Redis as the default message broker backend. Supports connection pooling via bb8, sorted-set priority queues, message scheduling, and fairness queues."
 ---
 
-Redis is the default broker for **Broccoli Queue**. It provides a fast, in‑memory data store that can be used for classic FIFO queues, priority queues, delayed messages, and fairness‑aware queues.
+Redis is the default broker for Broccoli Queue. It provides a fast, in-memory data store that supports classic FIFO queues, priority queues, delayed messages, and fairness-aware per-tenant queues — making it the most fully-featured backend available.
 
-<Tip>
-The Redis backend is enabled by the crate's default feature flag (`redis`). No extra Cargo flags are needed unless you purposely disable it.
-</Tip>
+## Feature Flag
 
-### Feature flag
+The `redis` feature is enabled by default. No extra flags are needed unless you want to be explicit:
 
-```toml
-features = ["redis"]
-```
-
-### Cargo.toml snippet
-
-```toml
+```toml Cargo.toml
 [dependencies]
-bb8-redis = { version = "0.18.0", optional = true }
-redis = { version = "0.27.5", features = ["tokio-rustls-comp", "aio"], optional = true }
+broccoli_queue = "0.4.6"
 
-[features]
-default = ["redis"]
-redis = ["dep:bb8-redis", "dep:redis"]
+# Or explicitly:
+broccoli_queue = { version = "0.4.6", features = ["redis"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
 ```
 
-### Connection URL format
+## Connection URL Format
 
 - **Standard**: `redis://[username:password@]host:port[/db]`
 - **TLS**: `rediss://[username:password@]host:port[/db]`
 
-### Builder setup
+Examples:
+- `redis://localhost:6379` — local, no auth
+- `redis://:password@redis.example.com:6380/1` — password auth, database 1
+- `rediss://user:pass@secure-redis.example.com:6380` — TLS
+
+## Builder Setup
 
 ```rust
+use broccoli_queue::queue::{BroccoliQueue, RetryStrategy};
+
 let queue = BroccoliQueue::builder("redis://localhost:6379")
-    .pool_connections(10) // max connections in the bb8 pool
+    .pool_connections(10)
     .failed_message_retry_strategy(RetryStrategy::new().with_attempts(3))
     .build()
     .await?;
 ```
 
-### How Redis stores messages
+## How Redis Stores Messages
 
-- **Main queue** – a *sorted set* where the score is `priority × timestamp`. Lower scores are dequeued first, giving priority support and delayed delivery.
-- **Processing queue** – a *list* named `{topic}_processing` that holds messages currently being handled.
-- **Failed queue** – a *list* named `{topic}_failed` where messages are moved after exhausting retry attempts.
+Broccoli uses Redis sorted sets and lists to implement the queue:
 
-### Connection pool configuration
+- **Main queue** — a sorted set where the score is derived from `timestamp_nanos` with a priority offset. Lower scores are dequeued first, enabling both FIFO ordering and priority support.
+- **Processing queue** — a list named `{topic}_processing` holding messages currently being handled by consumers.
+- **Failed queue** — a list named `{topic}_failed` where messages are moved after exhausting retry attempts.
 
-The broker uses **bb8‑redis**. The builder method `pool_connections` maps to `bb8::Pool::max_size`. The default pool size is `10`; the connection timeout is hard‑coded to **2 seconds** in the implementation.
+## Connection Pool
+
+The Redis backend uses **bb8-redis** for connection pooling. Key pool parameters:
+
+| Parameter | Default | How to set |
+|-----------|---------|-----------|
+| Max connections | `10` | `pool_connections(n)` on the builder |
+| Connection timeout | `2 seconds` | Fixed in the implementation |
 
 ```rust
 let queue = BroccoliQueue::builder("redis://localhost:6379")
-    .pool_connections(15) // overrides the default 10
+    .pool_connections(20) // override the default of 10
     .build()
     .await?;
 ```
 
-### Supported features
+## Supported Features
 
-- **Priority queues** – levels 1 … 5 (implemented via score offsets).
-- **Scheduling / delayed delivery** – messages are scored by a future timestamp.
-- **Fairness queues** – optional disambiguator queues; the broker creates a `*_fairness_set` and round‑robin list to distribute load evenly.
-- **Management API** – available when the `management` feature is enabled.
+| Feature | Status |
+|---------|--------|
+| Priority queues (1–5) | ✓ Supported |
+| Message scheduling / delayed delivery | ✓ Supported |
+| Fairness queues | ✓ Supported (Redis only) |
+| Management API (`queue_status`) | ✓ Supported (requires `management` feature) |
+| Batch publish / consume | ✓ Supported |
 
-### Queue naming conventions
+## Queue Naming Conventions
 
 | Queue type | Name pattern |
 |------------|--------------|
 | Main queue | `{topic}` |
 | Processing | `{topic}_processing` |
-| Failed      | `{topic}_failed` |
-| Fairness sub‑queue (optional) | `{topic}_{disambiguator}_queue` |
+| Failed (dead-letter) | `{topic}_failed` |
+| Fairness sub-queue | `{topic}_{disambiguator}_queue` |
+| Fairness processing | `{topic}_{disambiguator}_processing` |
 
 <Note>
-Redis is the default feature and provides the full Broccoli feature set, including priority, scheduling, and fairness queues.
+Redis is the default feature and provides the complete Broccoli feature set, including priority queues, message scheduling, fairness queues, and the management API.
 </Note>

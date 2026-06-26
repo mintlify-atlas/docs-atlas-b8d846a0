@@ -19,6 +19,16 @@ It ships with **Redis** support out‑of‑the‑box and is actively expanding t
   <Card title="Management API" description="Queue status, size, and metrics (feature `management` )" />
 </CardGroup>
 
+### Public API
+
+The crate re‑exports three top‑level modules:
+
+- **`broccoli_queue::brokers`** – Interfaces for the different broker backends (`redis`, `rabbitmq`, `surrealdb`).
+- **`broccoli_queue::error`** – Unified error types (`BroccoliError`).
+- **`broccoli_queue::queue`** – Core queue types and builder (`BroccoliQueue`, `BrokerMessage<T>`, `RetryStrategy`, `PublishOptions`, `ConsumeOptions`).
+
+These modules are documented on docs.rs and referenced throughout the quickstart and concept guides.
+
 ### How it works
 
 The typical flow mirrors classic message‑queue patterns:

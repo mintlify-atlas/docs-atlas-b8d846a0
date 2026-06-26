@@ -24,14 +24,14 @@ At least one broker feature (`redis`, `rabbitmq`, or `surrealdb`) must be enable
 
 The simplest installation uses the default Redis feature:
 
-```toml Cargo.toml
+```toml
 [dependencies]
 broccoli_queue = "0.4.6"
 ```
 
 Use `default-features = false` to choose a different backend:
 
-```toml Cargo.toml
+```toml
 [dependencies]
 broccoli_queue = { version = "0.4.6", default-features = false, features = ["rabbitmq"] }
 ```
@@ -71,7 +71,7 @@ broccoli_queue = { version = "0.4.6", features = ["redis", "management"] }
 
 Broccoli relies on Tokio and Serde for async execution and payload serialization:
 
-```toml Cargo.toml
+```toml
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -83,7 +83,7 @@ These are not pulled in automatically — add them explicitly to your `Cargo.tom
 
 The `broccoli_queue` crate on docs.rs is built with `all-features = true` so all API items appear in the generated documentation:
 
-```toml Cargo.toml
+```toml
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

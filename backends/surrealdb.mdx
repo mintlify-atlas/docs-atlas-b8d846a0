@@ -1,113 +1,89 @@
 ---
 title: "SurrealDB Backend for Broccoli Queue"
 sidebarTitle: "SurrealDB"
-description: "Use SurrealDB as the Broccoli message broker for embedded or WebSocket‑connected deployments. Supports in‑memory, file, and remote SurrealDB instances."
+description: "Use SurrealDB as the Broccoli message broker for embedded or WebSocket-connected deployments. Supports in-memory, file, and remote SurrealDB instances without an external broker."
 ---
 
-SurrealDB brings a powerful document‑oriented database with native **WebSocket** and **KV‑store** capabilities. When compiled with the `surrealdb` feature, **Broccoli Queue** can store messages directly inside SurrealDB, making it possible to run a lightweight broker without requiring an external message‑queue service.
+SurrealDB provides a document-oriented multi-model database with native WebSocket and KV-store capabilities. When compiled with the `surrealdb` feature, Broccoli Queue stores messages directly inside SurrealDB — making it possible to run a lightweight broker without deploying a separate Redis or RabbitMQ service.
 
-<Tip>
-SurrealDB is an **optional** backend. It is not part of the default feature set, so you must enable it explicitly.
-</Tip>
+## Feature Flag
 
-### Feature flag
-
-```toml
-features = ["surrealdb"]
-```
-
-### Cargo.toml snippet
-
-```toml
+```toml Cargo.toml
 [dependencies]
-surrealdb = { version = "2.3.6", optional = true, features = ["kv-mem"] }
-url = { version = "2.5.4", optional = true }
-
-[features]
-default = ["redis"]
-redis = ["dep:bb8-redis", "dep:redis"]
-surrealdb = ["dep:surrealdb", "dep:url"]
+broccoli_queue = { version = "0.4.6", default-features = false, features = ["surrealdb"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
 ```
 
-### Supported URL formats
+## Supported URL Formats
+
+The URL scheme determines the SurrealDB connection mode. Broccoli's `connect_to_broker` routes `ws://` and `mem://` prefixes to the SurrealDB backend:
 
 | Scheme | Example | Use case |
 |--------|---------|----------|
-| `mem://` | `mem://` | In‑memory instance – ideal for tests.
-| `ws://` | `ws://localhost:8000/?ns=test&db=queue` | Remote SurrealDB over WebSocket. |
-| `file://` | `file:///tmp/surreal.db` | File‑based persistence (local deployment). |
+| `mem://` | `mem://` | In-memory instance — ideal for tests and local dev |
+| `ws://` | `ws://localhost:8000/?ns=myns&db=mydb` | Remote SurrealDB over WebSocket |
 
-### Builder setup – method 1 (URL string)
+## Initialization — Method 1: URL String
+
+Pass the SurrealDB URL directly to `BroccoliQueue::builder()`:
 
 ```rust
-let queue = BroccoliQueue::builder("ws://localhost:8000/?ns=test&db=queue")
+use broccoli_queue::queue::{BroccoliQueue, RetryStrategy};
+
+let queue = BroccoliQueue::builder("ws://localhost:8000/?ns=prod&db=queue")
     .failed_message_retry_strategy(RetryStrategy::new().with_attempts(3))
     .enable_scheduling(true)
     .build()
     .await?;
 ```
 
-### Builder setup – method 2 (existing connection)
+## Initialization — Method 2: Existing Connection
+
+If your application already has a `Surreal<Any>` connection, pass it directly using `BroccoliQueue::builder_with()`. This avoids opening a second connection:
 
 ```rust
-use surrealdb::engine::any::Any;
-use surrealdb::Surreal;
+use broccoli_queue::queue::BroccoliQueue;
+use surrealdb::{engine::any::Any, Surreal};
 
-let db: Surreal<Any> = Surreal::new("mem://").await?; // or any other SurrealDB URL
+let db: Surreal<Any> = Surreal::new("mem://").await?;
 let queue = BroccoliQueue::builder_with(db)
-    .failed_message_retry_strategy(RetryStrategy::new())
-    .enable_scheduling(true)
+    .failed_message_retry_strategy(Default::default())
     .build()
     .await?;
 ```
 
-### How SurrealDB stores messages
+## Supported Features
 
-- **Message table** – each message is stored as a record with fields `task_id`, `payload`, `attempts`, and optional `metadata`.
-- **Queue table** – a sorted table `{topic}` holds entries of `(priority, timestamp, task_id)`. The broker inserts rows using `utils::add_to_queue*` helpers.
-- **Processing & failed queues** – separate tables `{topic}_processing` and `{topic}_failed` track in‑flight and exhausted messages.
-
-### Supported features
-
-- **Priority queues** – levels 1 … 5 (implemented via the `priority` column).
-- **Scheduling / delayed delivery** – the broker stores a future `timestamp` and only surfaces the message when the time is reached.
-- **Retry strategy** – respects the `RetryStrategy` configured on the builder.
+- **Priority queues** — levels 1–5, implemented via the `priority` column in SurrealDB records
+- **Scheduling / delayed delivery** — the broker stores a future timestamp and only surfaces the message when that time is reached
+- **Retry strategy** — respects the `RetryStrategy` configured on the builder
 
 <Warning>
-Fairness queues are **not** supported by the SurrealDB backend. Attempting to use fairness will result in a `BrokerNonIdempotentOp` error.
+Fairness queues are **not** supported by the SurrealDB backend. The `fairness` option in `ConsumeOptions` has no effect with this backend.
 </Warning>
 
-### Known behaviour – `BrokerNonIdempotentOp`
+## Known Behavior: `BrokerNonIdempotentOp`
 
-When multiple consumers attempt to fetch the same message concurrently, SurrealDB may raise a `BrokerNonIdempotentOp` error. This is expected and handled by the broker by retrying the transaction.
+When multiple consumers concurrently attempt to fetch the same message, SurrealDB may return a `BrokerNonIdempotentOp` error. This is expected — the broker handles it by retrying the transaction internally. Log these occurrences but do not treat them as fatal errors.
 
-### Typical use‑case
+## In-Memory SurrealDB for Testing
+
+The in-memory mode is especially useful for CI pipelines or unit tests where you want a full message broker without external dependencies:
 
 ```rust
-// In‑memory SurrealDB for unit tests – no external broker needed
+use broccoli_queue::queue::BroccoliQueue;
+
 let queue = BroccoliQueue::builder("mem://")
-    .failed_message_retry_strategy(RetryStrategy::new())
-    .enable_scheduling(true)
+    .failed_message_retry_strategy(Default::default())
     .build()
     .await?;
+
+// Publish and consume without any external broker process
+queue.publish("test-queue", None, &my_payload, None).await?;
+let msg = queue.consume::<MyPayload>("test-queue", None).await?;
 ```
 
-Using an in‑memory SurrealDB instance is especially convenient for CI pipelines or local development where you want the full power of a message broker without running Redis or RabbitMQ.
-
----
-
-<CodeGroup>
-  <CodeGroupItem title="URL builder" language="rust">
-```rust
-let queue = BroccoliQueue::builder("ws://localhost:8000/?ns=test&db=queue")
-    .build()
-    .await?;
-```
-  </CodeGroupItem>
-  <CodeGroupItem title="Existing connection" language="rust">
-```rust
-let db = Surreal::new("mem://").await?;
-let queue = BroccoliQueue::builder_with(db).build().await?;
-```
-  </CodeGroupItem>
-</CodeGroup>
+<Note>
+In-memory SurrealDB data is not persisted between runs. It is ideal for testing but not for production workloads.
+</Note>
