@@ -1,0 +1,99 @@
+---
+title: "Retry Strategy: Handling Failed Messages"
+sidebarTitle: "Retry Strategy"
+description: "Configure how Broccoli handles message processing failures. Set maximum attempt counts, enable or disable retries, and understand the failed message queue."
+---
+
+When a consumer returns an error, Broccoli needs a policy for what to do with that message. The `RetryStrategy` struct encapsulates this policy and is supplied to the queue builder via `failed_message_retry_strategy`.
+
+```rust
+use broccoli_queue::queue::{RetryStrategy, BroccoliQueueBuilder};
+```
+
+### Fields (source)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `retry_failed` | `bool` | Determines whether a failed message should be re‑queued for another attempt. |
+| `attempts` | `Option<u8>` | Maximum number of attempts. `None` defaults to **3** attempts. |
+
+### Builder methods
+
+| Method | Signature | Effect |
+|--------|-----------|--------|
+| `new()` | `fn new() -> Self` | Returns a fresh `RetryStrategy` with the library defaults (`retry_failed: true`, `attempts: Some(3)`). |
+| `with_attempts(u8)` | `fn with_attempts(self, attempts: u8) -> Self` | Sets the maximum number of retry attempts. |
+| `retry_failed(bool)` | `fn retry_failed(self, retry_failed: bool) -> Self` | Enables (`true`) or disables (`false`) retrying of failed messages. |
+
+### Default behaviour
+
+If you do not specify a strategy, `RetryStrategy::default()` (or `RetryStrategy::new()`) is used:
+
+```rust
+let default = RetryStrategy::default(); // retry_failed = true, attempts = Some(3)
+```
+
+### What happens on exhaustion
+
+When a message is rejected and its `attempts` counter reaches the configured maximum, the queue implementation moves the message to a *failed* queue named `{topic}_failed`.
+
+```rust
+// After three rejections the message ends up in "jobs_failed"
+```
+
+### Example: default strategy
+
+```rust
+let queue = BroccoliQueueBuilder::new("redis://127.0.0.1/0")
+    .failed_message_retry_strategy(RetryStrategy::default())
+    .build()
+    .await?;
+```
+
+### Example: custom attempts
+
+```rust
+let strategy = RetryStrategy::new().with_attempts(5);
+let queue = BroccoliQueueBuilder::new("amqp://guest:guest@localhost:5672/")
+    .failed_message_retry_strategy(strategy)
+    .build()
+    .await?;
+```
+
+### Example: disable retries entirely
+
+```rust
+let strategy = RetryStrategy::new().retry_failed(false);
+let queue = BroccoliQueueBuilder::new("ws://localhost:8000")
+    .failed_message_retry_strategy(strategy)
+    .build()
+    .await?;
+```
+
+### Interaction with `reject()`
+
+Calling `queue.reject(topic, msg).await?` tells the broker that processing failed. The broker will:
+
+1. Increment the `attempts` count on the internal message.
+2. If `retry_failed` is **true** and the attempts count is still below the configured maximum, the message is re‑queued for another try.
+3. If the attempts count **≥** `attempts` or `retry_failed` is **false**, the message is moved to `{topic}_failed`.
+
+<Tip>
+Using `Default::default()` gives you the standard three‑attempt strategy without any extra code.
+</Tip>
+
+### Queue naming for failed messages
+
+Failed messages are stored in a dedicated queue that follows the naming convention:
+
+```
+{topic}_failed
+```
+
+For example, a failed message from the topic `emails` will appear in the queue `emails_failed`.
+
+---
+
+<Note>
+You can query the size of a failed queue with `queue.size("emails_failed").await?` to monitor how many messages have given up.
+</Note>

@@ -1,0 +1,154 @@
+---
+title: "BroccoliQueue API Reference"
+sidebarTitle: "BroccoliQueue"
+description: "Complete API reference for BroccoliQueue — Broccoli's main queue struct. Documents the builder pattern, publish, consume, process_messages, and management methods."
+---
+
+BroccoliQueue is the primary entry point for interacting with a message broker. It provides a fluent builder API for configuration and a rich set of async methods for publishing, consuming, and processing messages.
+
+## Constructor
+
+```rust
+pub fn builder(broker_url: impl Into<String>) -> BroccoliQueueBuilder
+```
+
+Creates a new `BroccoliQueueBuilder` initialized with the supplied broker URL.
+
+## BroccoliQueueBuilder methods
+
+| Method | Description |
+|---|---|
+| <ParamField>`pool_connections(connections: u8) -> Self`</ParamField> | Sets the size of the connection pool. |
+| <ParamField>`failed_message_retry_strategy(strategy: RetryStrategy) -> Self`</ParamField> | Configures how failed messages are retried. |
+| <ParamField>`enable_scheduling(enable_scheduling: bool) -> Self`</ParamField> | Enables or disables message scheduling. |
+| <ParamField>`build() -> Result<BroccoliQueue, BroccoliError>`</ParamField> | Asynchronously builds the `BroccoliQueue`. |
+| <ParamField>`builder_with(db: Surreal<Any>) -> BroccoliQueueBuilder`</ParamField> | Creates a builder using an existing SurrealDB connection (surrealdb feature only). |
+
+### Example
+
+```rust
+let queue = BroccoliQueue::builder("redis://localhost:6379")
+    .pool_connections(10)
+    .failed_message_retry_strategy(RetryStrategy::default())
+    .enable_scheduling(true)
+    .build()
+    .await?;
+```
+
+## BroccoliQueue methods
+
+### Publishing
+
+- <ParamField>`publish<T>(topic: &str, disambiguator: Option<String>, message: &T, options: Option<PublishOptions>) -> Result<BrokerMessage<T>, BroccoliError>`</ParamField>
+
+  Publishes a single message.
+
+  ```rust
+  let msg = queue.publish("my_topic", None, &my_payload, None).await?;
+  ```
+
+- <ParamField>`publish_batch<T>(topic: &str, disambiguator: Option<String>, messages: impl IntoIterator<Item = T>, options: Option<PublishOptions>) -> Result<Vec<BrokerMessage<T>>, BroccoliError>`</ParamField>
+
+  Publishes a batch of messages.
+
+  ```rust
+  let msgs = queue.publish_batch("my_topic", None, vec![payload1, payload2], None).await?;
+  ```
+
+### Consuming
+
+- <ParamField>`consume<T>(topic: &str, options: Option<ConsumeOptions>) -> Result<BrokerMessage<T>, BroccoliError>`</ParamField>
+
+  Blocks until a message is available.
+
+  ```rust
+  let msg = queue.consume::<MyPayload>("my_topic", None).await?;
+  ```
+
+- <ParamField>`try_consume<T>(topic: &str, options: Option<ConsumeOptions>) -> Result<Option<BrokerMessage<T>>, BroccoliError>`</ParamField>
+
+  Non‑blocking; returns `None` if no message is ready.
+
+  ```rust
+  if let Some(msg) = queue.try_consume::<MyPayload>("my_topic", None).await? {
+      // handle msg
+  }
+  ```
+
+- <ParamField>`consume_batch<T>(topic: &str, batch_size: usize, timeout: Duration, options: Option<ConsumeOptions>) -> Result<Vec<BrokerMessage<T>>, BroccoliError>`</ParamField>
+
+  Consumes up to `batch_size` messages, waiting up to `timeout`.
+
+- <ParamField>`try_consume_batch<T>(topic: &str, batch_size: usize, options: Option<ConsumeOptions>) -> Result<Vec<BrokerMessage<T>>, BroccoliError>`</ParamField>
+
+  Attempts to consume up to `batch_size` messages without blocking.
+
+### Acknowledgment & Rejection
+
+- <ParamField>`acknowledge<T>(topic: &str, message: BrokerMessage<T>) -> Result<(), BroccoliError>`</ParamField>
+- <ParamField>`reject<T>(topic: &str, message: BrokerMessage<T>) -> Result<(), BroccoliError>`</ParamField>
+- <ParamField>`cancel(topic: &str, message_id: String) -> Result<(), BroccoliError>`</ParamField>
+
+```rust
+queue.acknowledge("my_topic", msg).await?;
+queue.reject("my_topic", msg).await?;
+queue.cancel("my_topic", msg.task_id.to_string()).await?;
+```
+
+### Queue Management
+
+- <ParamField>`size(queue_name: &str) -> Result<HashMap<String, u64>, BroccoliError>`</ParamField>
+
+  Retrieves the size of each (sub)queue.
+
+- <ParamField>`queue_status(queue_name: String, disambiguator: Option<String>) -> Result<QueueStatus, BroccoliError>`</ParamField> *(management feature)*
+
+  Returns detailed status information.
+
+```rust
+let sizes = queue.size("my_queue").await?;
+let status = queue.queue_status("my_queue".to_string(), None).await?;
+```
+
+### Processing helpers
+
+- <ParamField>`process_messages<T, F, Fut>(topic: &str, concurrency: Option<usize>, consume_options: Option<ConsumeOptions>, handler: F) -> Result<(), BroccoliError>`</ParamField>
+
+  Continuously consumes messages and runs `handler` on each. The handler returns `Result<(), BroccoliError>`.
+
+  ```rust
+  queue.process_messages::<MyPayload, _, _>(
+      "my_topic",
+      Some(4),
+      None,
+      |msg| async move {
+          println!("Got {}", msg.payload);
+          Ok(())
+      },
+  ).await?;
+  ```
+
+- <ParamField>`process_messages_with_handlers<T, F, S, E>(topic: &str, concurrency: Option<usize>, consume_options: Option<ConsumeOptions>, message_handler: F, on_success: S, on_error: E) -> Result<(), BroccoliError>`</ParamField>
+
+  Similar to `process_messages` but allows separate success and error callbacks.
+
+  ```rust
+  queue.process_messages_with_handlers(
+      "my_topic",
+      Some(2),
+      None,
+      |msg| async move { /* process */ Ok(()) },
+      |msg, _| async move { println!("Success: {}", msg.task_id); Ok(()) },
+      |msg, err| async move { eprintln!("Error on {}: {:?}", msg.task_id, err); Ok(()) },
+  ).await?;
+  ```
+
+## Cloning
+
+`BroccoliQueue` implements `Clone`. The clone shares the same underlying broker via an `Arc<Box<dyn Broker>>`, making it cheap to duplicate.
+
+```rust
+let q1 = queue.clone();
+let q2 = queue.clone();
+// All clones operate on the same broker connection pool.
+```

@@ -1,0 +1,113 @@
+---
+title: "SurrealDB Backend for Broccoli Queue"
+sidebarTitle: "SurrealDB"
+description: "Use SurrealDB as the Broccoli message broker for embedded or WebSocket‑connected deployments. Supports in‑memory, file, and remote SurrealDB instances."
+---
+
+SurrealDB brings a powerful document‑oriented database with native **WebSocket** and **KV‑store** capabilities. When compiled with the `surrealdb` feature, **Broccoli Queue** can store messages directly inside SurrealDB, making it possible to run a lightweight broker without requiring an external message‑queue service.
+
+<Tip>
+SurrealDB is an **optional** backend. It is not part of the default feature set, so you must enable it explicitly.
+</Tip>
+
+### Feature flag
+
+```toml
+features = ["surrealdb"]
+```
+
+### Cargo.toml snippet
+
+```toml
+[dependencies]
+surrealdb = { version = "2.3.6", optional = true, features = ["kv-mem"] }
+url = { version = "2.5.4", optional = true }
+
+[features]
+default = ["redis"]
+redis = ["dep:bb8-redis", "dep:redis"]
+surrealdb = ["dep:surrealdb", "dep:url"]
+```
+
+### Supported URL formats
+
+| Scheme | Example | Use case |
+|--------|---------|----------|
+| `mem://` | `mem://` | In‑memory instance – ideal for tests.
+| `ws://` | `ws://localhost:8000/?ns=test&db=queue` | Remote SurrealDB over WebSocket. |
+| `file://` | `file:///tmp/surreal.db` | File‑based persistence (local deployment). |
+
+### Builder setup – method 1 (URL string)
+
+```rust
+let queue = BroccoliQueue::builder("ws://localhost:8000/?ns=test&db=queue")
+    .failed_message_retry_strategy(RetryStrategy::new().with_attempts(3))
+    .enable_scheduling(true)
+    .build()
+    .await?;
+```
+
+### Builder setup – method 2 (existing connection)
+
+```rust
+use surrealdb::engine::any::Any;
+use surrealdb::Surreal;
+
+let db: Surreal<Any> = Surreal::new("mem://").await?; // or any other SurrealDB URL
+let queue = BroccoliQueue::builder_with(db)
+    .failed_message_retry_strategy(RetryStrategy::new())
+    .enable_scheduling(true)
+    .build()
+    .await?;
+```
+
+### How SurrealDB stores messages
+
+- **Message table** – each message is stored as a record with fields `task_id`, `payload`, `attempts`, and optional `metadata`.
+- **Queue table** – a sorted table `{topic}` holds entries of `(priority, timestamp, task_id)`. The broker inserts rows using `utils::add_to_queue*` helpers.
+- **Processing & failed queues** – separate tables `{topic}_processing` and `{topic}_failed` track in‑flight and exhausted messages.
+
+### Supported features
+
+- **Priority queues** – levels 1 … 5 (implemented via the `priority` column).
+- **Scheduling / delayed delivery** – the broker stores a future `timestamp` and only surfaces the message when the time is reached.
+- **Retry strategy** – respects the `RetryStrategy` configured on the builder.
+
+<Warning>
+Fairness queues are **not** supported by the SurrealDB backend. Attempting to use fairness will result in a `BrokerNonIdempotentOp` error.
+</Warning>
+
+### Known behaviour – `BrokerNonIdempotentOp`
+
+When multiple consumers attempt to fetch the same message concurrently, SurrealDB may raise a `BrokerNonIdempotentOp` error. This is expected and handled by the broker by retrying the transaction.
+
+### Typical use‑case
+
+```rust
+// In‑memory SurrealDB for unit tests – no external broker needed
+let queue = BroccoliQueue::builder("mem://")
+    .failed_message_retry_strategy(RetryStrategy::new())
+    .enable_scheduling(true)
+    .build()
+    .await?;
+```
+
+Using an in‑memory SurrealDB instance is especially convenient for CI pipelines or local development where you want the full power of a message broker without running Redis or RabbitMQ.
+
+---
+
+<CodeGroup>
+  <CodeGroupItem title="URL builder" language="rust">
+```rust
+let queue = BroccoliQueue::builder("ws://localhost:8000/?ns=test&db=queue")
+    .build()
+    .await?;
+```
+  </CodeGroupItem>
+  <CodeGroupItem title="Existing connection" language="rust">
+```rust
+let db = Surreal::new("mem://").await?;
+let queue = BroccoliQueue::builder_with(db).build().await?;
+```
+  </CodeGroupItem>
+</CodeGroup>

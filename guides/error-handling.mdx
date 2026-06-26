@@ -1,0 +1,104 @@
+---
+title: "Error Handling in Broccoli Queue"
+sidebarTitle: "Error Handling"
+description: "Understand BroccoliError variants and build resilient consumers with proper error handling, retry logic, and dead-letter queue monitoring."
+---
+
+All fallible operations in **Broccoli** return `Result<T, BroccoliError>`.  The `BroccoliError` enum captures broker‑level problems, serialization issues, and domain‑specific failures.
+
+## BroccoliError variants (source)
+
+```rust
+pub enum BroccoliError {
+    Broker(String),
+    BrokerNonIdempotentOp(String),
+    BrokerNonIdempotentRetriableOp(String),
+    Publish(String),
+    Consume(String),
+    Acknowledge(String),
+    Reject(String),
+    Cancel(String),
+    Serialization(serde_json::Error),
+    #[cfg(feature = "redis")]
+    Redis(redis::RedisError),
+    #[cfg(feature = "surrealdb")]
+    SurrealDB(surrealdb::Error),
+    ConnectionTimeout(u32),
+    NotImplemented,
+    QueueStatus(String),
+    Job(String),
+}
+```
+
+* **Broker** – generic connection or pool errors.
+* **BrokerNonIdempotentOp** – e.g., concurrent reads on SurrealDB that conflict.
+* **BrokerNonIdempotentRetriableOp** – concurrent writes; can be retried.
+* **Publish / Consume / Acknowledge / Reject / Cancel** – specific operation failures.
+* **Serialization** – payload (de)serialization error.
+* **Redis / SurrealDB** – backend‑specific errors when the respective feature is enabled.
+* **ConnectionTimeout** – exhausted retry attempts.
+* **NotImplemented** – feature not available on the chosen broker (e.g., message position on RabbitMQ).
+* **QueueStatus** – failure while fetching queue statistics.
+* **Job** – error originating from user‑defined job logic.
+
+## `process_messages` error flow
+
+When using `process_messages` (or its `with_handlers` variant), the handler returns `Result<(), BroccoliError>`.  The queue runtime behaves as follows:
+
+* **Handler returns `Ok(())`** – message is **auto‑acknowledged** (unless `handler_ack = false`).
+* **Handler returns `Err(e)`** – the queue calls `reject()` on the message, which triggers the broker’s retry logic.  After the max‑retry count is exhausted the message lands in the `{topic}_failed` dead‑letter queue.
+
+## Custom error handling with `process_messages_with_handlers`
+
+```rust
+queue.process_messages_with_handlers(
+    "jobs",
+    Some(3),
+    None,
+    |msg| async move { handle_job(msg.payload).await },
+    |msg, _res| async move { on_success(msg.payload).await },
+    |msg, err| async move { on_error(msg.payload, err).await },
+).await?;
+```
+
+* `on_success` – called after a successful handler execution.
+* `on_error` – receives the original `BrokerMessage<T>` and the `BroccoliError` from the handler.  Use this to log, report metrics, or move the message to a custom dead‑letter queue.
+
+## Pattern matching on `BroccoliError`
+
+```rust
+match err {
+    BroccoliError::Publish(e) => log::error!("Publish failed: {}", e),
+    BroccoliError::BrokerNonIdempotentOp(e) => {
+        log::warn!("Concurrent read conflict: {}", e);
+        // continue processing – not fatal
+    }
+    BroccoliError::NotImplemented => {
+        log::info!("Feature not supported by this backend");
+    }
+    _ => log::error!("Unexpected error: {}", err),
+}
+```
+
+<Tip>
+`BrokerNonIdempotentOp` often indicates a benign race condition on SurrealDB; log and continue instead of panicking.
+</Tip>
+
+## Dead‑letter queue monitoring
+
+Failed messages are automatically moved to a `{topic}_failed` queue after retries are exhausted.  You can monitor this queue using the regular API:
+
+```rust
+let failed = queue.size("jobs_failed").await?;
+println!("Failed messages: {}", failed.get("jobs_failed").unwrap_or(&0));
+```
+
+To re‑process dead‑lettered jobs, simply consume from the `*_failed` queue like any other topic.
+
+## Notes on unimplemented features
+
+<Note>
+Certain operations (e.g., retrieving a message’s position) are not implemented for all back‑ends.  Calls that hit those code paths will return `BroccoliError::NotImplemented`.
+</Note>
+
+By handling the specific `BroccoliError` variants, you can build robust consumers that gracefully handle transient broker issues, respect retry policies, and keep dead‑letter queues under control.

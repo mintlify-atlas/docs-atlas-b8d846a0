@@ -1,0 +1,139 @@
+---
+title: "RabbitMQ Backend for Broccoli Queue"
+sidebarTitle: "RabbitMQ"
+description: "Configure Broccoli with RabbitMQ as the broker backend via AMQP. Requires the rabbitmq feature flag and supports priority queues and optional message scheduling."
+---
+
+RabbitMQ provides a reliable, feature‑rich AMQP broker that can be used with **Broccoli Queue** for production‑grade messaging. The RabbitMQ backend is optional and activated via the `rabbitmq` Cargo feature.
+
+<Tip>
+RabbitMQ is a heavy‑weight broker compared to Redis. Use it when you need AMQP guarantees, clustering, or external tools.
+</Tip>
+
+### Feature flag
+
+```toml
+features = ["rabbitmq"]
+```
+
+To disable the default Redis backend while enabling RabbitMQ, adjust the crate features accordingly:
+
+```toml
+[features]
+default = []
+redis = []
+rabbitmq = ["dep:lapin", "dep:deadpool", "dep:deadpool-lapin"]
+```
+
+### Cargo.toml snippet
+
+```toml
+[dependencies]
+lapin = { version = "2.5.0", optional = true }
+deadpool = { version = "0.10.0", optional = true }
+deadpool-lapin = { version = "0.12.1", optional = true }
+
+[features]
+default = ["redis"]
+redis = ["dep:bb8-redis", "dep:redis"]
+rabbitmq = ["dep:lapin", "dep:deadpool", "dep:deadpool-lapin"]
+```
+
+### Connection URL format
+
+```
+amqp://[username:password@]host:port[/vhost]
+```
+
+### Builder setup
+
+```rust
+let queue = BroccoliQueue::builder("amqp://guest:guest@localhost:5672")
+    .pool_connections(10) // size of the deadpool‑lapin pool
+    .failed_message_retry_strategy(RetryStrategy::new().with_attempts(3))
+    .build()
+    .await?;
+```
+
+### How RabbitMQ stores messages
+
+- **Exchange** – a durable `broccoli` topic exchange is created on connection.
+- **Queue** – a classic queue named `{topic}` is bound to the exchange.
+- **Headers** – each message carries an `attempts` header and a `priority` header (converted to `5‑priority` as required by RabbitMQ).
+- **Processing** – messages are consumed with `basic_get` or `basic_consume`. The broker tracks the delivery tag in a `DashMap` so acknowledgements and rejects can be performed later.
+
+### Connection pool configuration
+
+The backend uses **deadpool‑lapin**. The builder method `pool_connections` maps to `deadpool::managed::PoolConfig.max_size`. The default pool size is **10**, and the connection, creation, and recycle timeouts are all **2 seconds** (see `broker.rs`).
+
+```rust
+let queue = BroccoliQueue::builder("amqp://localhost:5672")
+    .pool_connections(20) // custom pool size
+    .build()
+    .await?;
+```
+
+### Docker setup for local development
+
+The repository ships a ready‑to‑use Dockerfile (`Dockerfile.rabbitmq`) that installs the `rabbitmq_delayed_message_exchange` plugin.
+
+```bash
+# Build the image (optional – you can also pull the pre‑built image from Docker Hub)
+docker build -f Dockerfile.rabbitmq -t broccoli‑rabbitmq .
+
+# Run a container
+docker run -d --name broccoli-rabbitmq -p 5672:5672 -p 15672:15672 broccoli‑rabbitmq
+```
+
+Or with **docker‑compose**:
+
+```yaml
+version: "3"
+services:
+  rabbitmq:
+    build:
+      context: .
+      dockerfile: Dockerfile.rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+```
+
+### Scheduling support
+
+RabbitMQ can deliver delayed messages using the `rabbitmq_delayed_message_exchange` plugin. The broker checks the `enable_scheduling` flag (exposed via `BroccoliQueueBuilder::enable_scheduling`) and, if enabled, adds an `x-delay` header with the delay in milliseconds.
+
+<Warning>
+Scheduling will **not** work unless the delayed‑message‑exchange plugin is installed and enabled in the broker (see the Dockerfile above).
+</Warning>
+
+### Priority queues
+
+The broker maps the user‑provided priority (1 – 5) to RabbitMQ's priority field by storing `5 - priority` as the header value. This enables built‑in priority handling in RabbitMQ.
+
+### Fairness queues
+
+Fairness queues are primarily a Redis feature. RabbitMQ provides limited fairness via the standard AMQP round‑robin delivery, but disambiguated queues are **not** specially handled.
+
+<Note>
+If you need strict fairness across multiple consumers, consider using the Redis backend instead.
+</Note>
+
+### Management API
+
+When the `management` feature is enabled, the broker exposes a Management API similar to the Redis backend, allowing you to query queue sizes and statuses.
+
+---
+
+<CodeGroup>
+  <CodeGroupItem title="Builder example" language="rust">
+```rust
+let queue = BroccoliQueue::builder("amqp://guest:guest@localhost:5672")
+    .pool_connections(10)
+    .failed_message_retry_strategy(RetryStrategy::new())
+    .enable_scheduling(true) // required for delayed messages
+    .build()
+    .await?;
+```
+  </CodeGroupItem>
+</CodeGroup>

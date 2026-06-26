@@ -1,0 +1,46 @@
+---
+title: "Broccoli: Async Message Queues for Rust"
+sidebarTitle: "Introduction"
+description: "Broccoli is a type-safe, async message queue library for Rust with Redis, RabbitMQ, and SurrealDB backends — the Rust alternative to Celery."
+---
+
+Broccoli is a **robust, type‑safe, async message queue library** for Rust applications. It fills the gap left by Python‑centric solutions like Celery, offering the same high‑level semantics—publish, queue, consume, acknowledge/reject—while leveraging Rust's performance, safety, and native async/await model.
+
+It ships with **Redis** support out‑of‑the‑box and is actively expanding to **RabbitMQ**, **SurrealDB**, and a future **Kafka** integration. The library provides a clean, ergonomic API that abstracts away broker‑specific details, letting you focus on your business logic.
+
+<CardGroup cols={2}>
+  <Card title="Multi‑Backend Support" description="Redis (default), RabbitMQ, SurrealDB, with Kafka planned" />
+  <Card title="Type‑Safe Messages" description="Serialize/deserialize payloads with Serde, no runtime type juggling" />
+  <Card title="Async/Await" description="All operations are fully async, built on Tokio" />
+  <Card title="Retry Strategies" description="Configurable retry attempts and back‑off" />
+  <Card title="Message Scheduling" description="Delay or schedule messages for future delivery" />
+  <Card title="Fairness Queues" description="Optional fairness queues for Redis" />
+  <Card title="Batch Operations" description="Publish and consume messages in batches" />
+  <Card title="Management API" description="Queue status, size, and metrics (feature `management` )" />
+</CardGroup>
+
+### How it works
+
+The typical flow mirrors classic message‑queue patterns:
+
+1. **Publish** – Create a `BrokerMessage<T>` and push it onto a queue (e.g., `jobs`).
+2. **Queue** – The broker stores the message, optionally applying TTL, priority, or delay.
+3. **Consume** – Workers call `process_messages` or `consume` to retrieve messages.
+4. **Acknowledge / Reject** – After processing, the worker either acknowledges the message (removing it) or rejects it (re‑queue or move to a failed queue).
+
+All steps are async and type‑safe, with the library handling serialization and retry logic under the hood.
+
+### Roadmap
+
+- ✅ Redis broker implementation (default)
+- ✅ RabbitMQ broker support
+- ☐ Kafka broker support
+- ☐ Proc macros for building workers
+- ☐ Additional message patterns
+- ☐ Enhanced monitoring and metrics
+- ☐ Web interface for job monitoring
+
+### Further reading
+
+- <LinkCard href="/quickstart" title="Quickstart" />
+- <LinkCard href="/concepts" title="Concepts" />

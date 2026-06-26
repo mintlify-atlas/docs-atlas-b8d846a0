@@ -1,0 +1,101 @@
+---
+title: "QueueManagement Trait and QueueStatus"
+sidebarTitle: "Management Trait"
+description: "Reference for the QueueManagement trait and QueueStatus struct. Enabled by the management Cargo feature, these types expose queue introspection APIs."
+---
+
+The management API provides runtime visibility into the state of a queue. It enables you to query size, processing count, and dead‑letter statistics without directly accessing the broker.
+
+```toml
+# Cargo.toml
+[features]
+redis = ["redis"]
+management = ["redis", "management"]
+```
+
+### Trait Definition
+
+```rust
+#[async_trait::async_trait]
+pub trait QueueManagement {
+    /// Gets the status of the queue with the specified name (and optional disambiguator).
+    async fn get_queue_status(
+        &self,
+        queue_name: String,
+        disambiguator: Option<String>,
+    ) -> Result<QueueStatus, BroccoliError>;
+}
+```
+
+### Composite Trait (internal)
+
+The library combines the core `Broker` trait with `QueueManagement` into an internal composite trait:
+
+```rust
+pub(crate) trait BrokerWithManagement: Broker + QueueManagement {}
+```
+
+> **Note:** End users do not implement `BrokerWithManagement` directly; it is used internally when the `management` feature is active.
+
+### `QueueStatus` Struct
+
+```rust
+#[derive(Debug, Clone)]
+pub struct QueueStatus {
+    /// Name of the queue.
+    pub name: String,
+    /// Type of the queue.
+    pub queue_type: QueueType,
+    /// Size of the queue (number of pending messages).
+    pub size: usize,
+    /// Number of messages currently being processed.
+    pub processing: usize,
+    /// Number of messages that have failed and moved to the dead‑letter queue.
+    pub failed: usize,
+    /// For fairness queues, the number of distinct disambiguators.
+    pub disambiguator_count: Option<usize>,
+}
+```
+
+#### `QueueType` Enum
+
+```rust
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
+pub enum QueueType {
+    /// Dead‑letter (failed) queue.
+    Failed,
+    /// In‑flight processing queue.
+    Processing,
+    /// Main pending queue.
+    Main,
+    /// Partitioned fairness queue.
+    Fairness,
+}
+```
+
+### Example: Basic Queue Status
+
+```rust
+use broccoli_queue::{Broker, BroccoliQueue, error::BroccoliError};
+use broccoli_queue::brokers::connect::connect_to_broker;
+
+#[tokio::main]
+async fn main() -> Result<(), BroccoliError> {
+    let broker = connect_to_broker("redis://127.0.0.1", None).await?;
+    let queue = BroccoliQueue::new(broker);
+    let status = queue.broker.get_queue_status("my_queue".to_string(), None).await?;
+    println!("Queue '{}' has {} pending messages", status.name, status.size);
+    Ok(())
+}
+```
+
+### Example: Fairness Queue Status
+
+```rust
+let status = queue.broker.get_queue_status("fair_queue".to_string(), Some("user-42".into())).await?;
+println!("{} disambiguators present", status.disambiguator_count.unwrap_or(0));
+```
+
+<Warning>
+Passing an empty string as the queue name will result in a `BroccoliError::Broker` because the underlying Redis implementation would otherwise perform a costly key‑scan.
+</Warning>

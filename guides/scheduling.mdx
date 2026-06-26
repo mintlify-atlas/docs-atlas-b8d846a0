@@ -1,0 +1,64 @@
+---
+title: "Scheduling and Delaying Messages in Broccoli"
+sidebarTitle: "Scheduling"
+description: "Delay message delivery or schedule messages for a future timestamp using Broccoli's PublishOptions. Covers Redis and RabbitMQ scheduling setup."
+---
+
+Broccoli Queue lets you postpone message delivery using the `PublishOptions` struct.  Both relative delays and absolute timestamps are supported, but the underlying broker must be able to hold the message until the scheduled time.
+
+## Enabling scheduling on the builder
+
+```rust
+let queue = BroccoliQueue::builder("redis://localhost:6379")
+    .enable_scheduling(true) // required for delay / schedule_at
+    .build()
+    .await?;
+```
+
+The `enable_scheduling` flag is a no‑op for back‑ends that already support native scheduling (Redis) and activates the delayed‑exchange plugin for RabbitMQ.
+
+## Relative delay
+
+```rust
+use time::Duration;
+
+let opts = PublishOptions::builder()
+    .delay(Duration::seconds(30))
+    .build();
+
+queue.publish("jobs", None, &payload, Some(opts)).await?;
+```
+
+The message becomes visible **30 seconds** after the publish call.
+
+## Absolute scheduling (`scheduled_at`)
+
+```rust
+use time::{Duration, OffsetDateTime};
+
+let opts = PublishOptions::builder()
+    .schedule_at(OffsetDateTime::now_utc() + Duration::seconds(120))
+    .build();
+
+queue.publish("jobs", None, &payload, Some(opts)).await?;
+```
+
+The message will be delivered at the exact future timestamp.
+
+## Backend notes
+
+* **Redis** – native support via a sorted‑set where the score is the delivery timestamp.  No extra configuration needed.
+* **RabbitMQ** – requires the `rabbitmq_delayed_message_exchange` plugin.  Without it, both `delay` and `scheduled_at` will silently fall back to immediate delivery.  <Warning>Make sure the plugin is installed and the exchange is declared as `x-delayed-message`.</Warning>
+* **SurrealDB** – supports scheduling out of the box.
+
+## Interaction with priority
+
+You can combine `priority` with `delay` or `scheduled_at`.  The broker will first order by priority (1 = highest) and then by the scheduled time.
+
+<Note>
+`delay` and `scheduled_at` are mutually exclusive – set only one of them in a single `PublishOptions` instance.
+</Note>
+
+---
+
+By configuring `PublishOptions` appropriately you can implement retries, back‑off strategies, or timed jobs without a separate scheduler.

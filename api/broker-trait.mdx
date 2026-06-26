@@ -1,0 +1,130 @@
+---
+title: "Broker Trait: Implementing Custom Backends"
+sidebarTitle: "Broker Trait"
+description: "Reference for the Broker trait used by all Broccoli backends. Implement this trait to add a custom message broker backend to Broccoli."
+---
+
+The `Broker` trait is the core abstraction that all backend implementations satisfy. Users interact with `BroccoliQueue`, which wraps a boxed `Broker`. Advanced users can implement their own backends.
+
+```rust
+#[async_trait::async_trait]
+pub trait Broker: Send + Sync {
+    /// Connects to the broker using the provided URL.
+    async fn connect(&mut self, broker_url: &str) -> Result<(), BroccoliError>;
+
+    /// Publishes one or more messages to the specified queue.
+    async fn publish(
+        &self,
+        queue_name: &str,
+        disambiguator: Option<String>,
+        message: &[InternalBrokerMessage],
+        options: Option<PublishOptions>,
+    ) -> Result<Vec<InternalBrokerMessage>, BroccoliError>;
+
+    /// Attempts to consume a single message from the queue without blocking.
+    async fn try_consume(
+        &self,
+        queue_name: &str,
+        options: Option<ConsumeOptions>,
+    ) -> Result<Option<InternalBrokerMessage>, BroccoliError>;
+
+    /// Attempts to consume up to `batch_size` messages from the queue without blocking.
+    /// This method has a default implementation that repeatedly calls `try_consume`.
+    async fn try_consume_batch(
+        &self,
+        queue_name: &str,
+        batch_size: usize,
+        options: Option<ConsumeOptions>,
+    ) -> Result<Vec<InternalBrokerMessage>, BroccoliError>;
+
+    /// Consumes a message, blocking until one is available.
+    async fn consume(
+        &self,
+        queue_name: &str,
+        options: Option<ConsumeOptions>,
+    ) -> Result<InternalBrokerMessage, BroccoliError>;
+
+    /// Acknowledges successful processing of a message, removing it from the processing queue.
+    async fn acknowledge(
+        &self,
+        queue_name: &str,
+        message: InternalBrokerMessage,
+    ) -> Result<(), BroccoliError>;
+
+    /// Rejects a message, either re‑queueing it or moving it to the dead‑letter queue.
+    async fn reject(
+        &self,
+        queue_name: &str,
+        message: InternalBrokerMessage,
+    ) -> Result<(), BroccoliError>;
+
+    /// Cancels a message by ID, removing it from the processing queue.
+    async fn cancel(&self, queue_name: &str, message_id: String) -> Result<(), BroccoliError>;
+
+    /// Returns the size of the queue (or each disambiguator queue for fairness queues).
+    async fn size(&self, queue_name: &str) -> Result<HashMap<String, u64>, BroccoliError>;
+}
+```
+
+### Configuration
+
+```rust
+#[derive(Debug, Clone)]
+pub struct BrokerConfig {
+    /// Maximum number of retry attempts for failed messages
+    pub retry_attempts: Option<u8>,
+    /// Whether to retry failed messages
+    pub retry_failed: Option<bool>,
+    /// Number of connections to maintain in the connection pool
+    pub pool_connections: Option<u8>,
+    /// Whether to enable scheduling for delayed delivery
+    pub enable_scheduling: Option<bool>,
+    #[cfg(feature = "surrealdb")]
+    /// Existing SurrealDB connection to be reused (SurrealDB only)
+    pub surrealdb_connection: Option<surrealdb::Surreal<surrealdb::engine::any::Any>>,
+}
+```
+
+### Broker Type
+
+```rust
+pub enum BrokerType {
+    #[cfg(feature = "redis")]
+    Redis,
+    #[cfg(feature = "rabbitmq")]
+    RabbitMQ,
+    #[cfg(feature = "surrealdb")]
+    SurrealDB,
+}
+```
+
+### Selecting a Backend
+
+<Expandable title="How `connect_to_broker` selects a backend" expanded={true}>
+```rust
+pub async fn connect_to_broker(broker_url: &str, config: Option<BrokerConfig>)
+    -> Result<Box<dyn Broker>, BroccoliError> {
+    // URL scheme determines the concrete implementation
+    let broker_type = if broker_url.starts_with("redis") {
+        BrokerType::Redis
+    } else if broker_url.starts_with("amqp") {
+        BrokerType::RabbitMQ
+    } else if broker_url.starts_with("ws") || broker_url.starts_with("mem") {
+        BrokerType::SurrealDB
+    } else {
+        return Err(BroccoliError::Broker("Unsupported broker URL scheme".into()));
+    };
+    // ... instantiate and connect ...
+}
+```
+</Expandable>
+
+### Built‑in Implementations
+
+- `RedisBroker` – Redis‑based backend (feature `redis`)
+- `RabbitMQBroker` – RabbitMQ backend (feature `rabbitmq`)
+- `SurrealDBBroker` – SurrealDB backend (feature `surrealdb`)
+
+<Note>
+When the `management` feature is enabled, the broker must also implement the `QueueManagement` trait (see the Management Trait page).
+</Note>

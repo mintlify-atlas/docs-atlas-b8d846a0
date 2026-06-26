@@ -1,0 +1,84 @@
+---
+title: "Fairness Queues: Per-Tenant Message Scheduling"
+sidebarTitle: "Fairness Queues"
+description: "Fairness queues partition messages by a disambiguator string, preventing any single publisher from monopolizing consumer workers. Learn how to use them in Broccoli."
+---
+
+Fairness queues address a common multi‑tenant problem: a single publisher (or tenant) can flood a queue, causing other tenants’ messages to starve. By attaching a **disambiguator** string to each message, Broccoli creates separate sub‑queues and the consumer rotates through them, guaranteeing a round‑robin distribution across tenants.
+
+### Disambiguator mechanics
+
+* Each unique `disambiguator` value creates its own sub‑queue (`{topic}_{disambiguator}_queue`).
+* A secondary processing list (`{topic}_{disambiguator}_processing`) holds in‑flight messages.
+* The consumer maintains a *fairness set* and a *round‑robin list* (Redis keys `*_fairness_set` and `*_fairness_round_robin`). The set tracks which disambiguators are active, and the list determines the next sub‑queue to pull from.
+
+### Publishing with a disambiguator
+
+```rust
+let message = TestMessage { id: "1".into(), content: "task".into() };
+queue.publish("jobs", Some("tenant-1".to_string()), &message, None).await?;
+```
+
+If `Some(disambiguator)` is `None`, the message is placed in the regular queue without fairness handling.
+
+### Consuming with fairness
+
+To enable fairness for a consumer, build `ConsumeOptions` with `fairness(true)`:
+
+```rust
+use broccoli_queue::queue::{ConsumeOptionsBuilder, PublishOptionsBuilder};
+
+let consume_opts = ConsumeOptionsBuilder::new().fairness(true).build();
+let msg = queue.consume::<TestMessage>("jobs", Some(consume_opts)).await?;
+```
+
+The consumer will now pull from the round‑robin sub‑queues, ensuring that each tenant gets a turn before any tenant’s second message is processed.
+
+### Example: multiple tenants publishing and a fair consumer
+
+```rust
+// Publisher side – three tenants send messages
+let tenants = ["tenant-a", "tenant-b", "tenant-c"];
+for tenant in tenants.iter() {
+    for i in 0..2 {
+        let payload = TestMessage {
+            id: format!("{}-{}", tenant, i),
+            content: "do work".into(),
+        };
+        queue.publish("jobs", Some((*tenant).to_string()), &payload, None).await?;
+    }
+}
+
+// Consumer side – enable fairness
+let consume_opts = ConsumeOptionsBuilder::new().fairness(true).build();
+for _ in 0..6 {
+    let msg = queue.consume::<TestMessage>("jobs", Some(consume_opts.clone())).await?;
+    println!("Consumed {} from {}", msg.payload.id, msg.disambiguator.unwrap_or_default());
+    queue.acknowledge("jobs", msg).await?;
+}
+```
+
+The output will show messages alternating between the three tenants (e.g., `tenant-a-0`, `tenant-b-0`, `tenant-c-0`, `tenant-a-1`, …).
+
+### Queue status for fairness queues
+
+When the `management` feature is enabled, `queue_status("jobs")` returns a `QueueStatus` struct that includes a `disambiguator_count` field indicating how many distinct disambiguators are currently active.
+
+```rust
+let status = queue.queue_status("jobs").await?;
+println!("Active disambiguators: {}", status.disambiguator_count);
+```
+
+### Compatibility note
+
+Fairness queues are **fully supported only by the Redis broker**. The RabbitMQ and SurrealDB back‑ends currently ignore the `fairness` flag.
+
+<Warning>
+Mixing fairness (`Some(disambiguator)`) and non‑fairness (`None`) messages on the same topic can lead to unexpected ordering and is not recommended. Choose a consistent strategy per topic.
+</Warning>
+
+---
+
+<Note>
+The fairness implementation relies on Redis data structures (`*_fairness_set`, `*_fairness_round_robin`, per‑tenant queues) as demonstrated in the `tests/fairness.rs` integration test.
+</Note>

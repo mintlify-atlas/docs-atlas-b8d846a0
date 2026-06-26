@@ -1,0 +1,67 @@
+---
+title: "ConsumeOptions API Reference"
+sidebarTitle: "ConsumeOptions"
+description: "API reference for ConsumeOptions and ConsumeOptionsBuilder. Documents auto-acknowledge, fairness mode, consume wait duration, and handler_ack settings."
+---
+
+`ConsumeOptions` configures how messages are consumed from a queue, controlling acknowledgement behaviour, fairness, and loop timing.
+
+## Struct fields
+
+| Field | Type | Description |
+|---|---|---|
+| <ResponseField>`auto_ack: Option<bool>`</ResponseField> | Default `false`. When `true`, messages are acknowledged automatically on consume. Manual `acknowledge`/`reject` on such messages will error. |
+| <ResponseField>`fairness: Option<bool>`</ResponseField> | Enables fairness queue consumption (Redis only). |
+| <ResponseField>`consume_wait: Option<Duration>`</ResponseField> | Time to pause between tight consumer loops; default `Duration::ZERO`. Allows graceful task cancellation. |
+| <ResponseField>`handler_ack: Option<bool>`</ResponseField> | Default `true`. If `false`, acknowledgment is delegated to another actor after the handler returns. |
+
+Defaults: `auto_ack = Some(false)`, `handler_ack = Some(true)`, others `None`.
+
+## Builder
+
+`ConsumeOptions::builder() -> ConsumeOptionsBuilder`
+
+### Builder methods
+
+| Method | Description |
+|---|---|
+| <ParamField>`auto_ack(bool) -> Self`</ParamField> | Sets automatic acknowledgment. |
+| <ParamField>`fairness(bool) -> Self`</ParamField> | Enables/disables fairness mode. |
+| <ParamField>`consume_wait(Duration) -> Self`</ParamField> | Sets wait duration between loop iterations. |
+| <ParamField>`handler_ack(bool) -> Self`</ParamField> | Controls whether the handler triggers automatic acknowledgment. |
+| <ParamField>`build() -> ConsumeOptions`</ParamField> | Consumes the builder and returns a `ConsumeOptions`. |
+
+### Example usage
+
+```rust
+use broccoli_queue::queue::ConsumeOptions;
+use std::time::Duration;
+
+// Auto‑acknowledge
+let opts = ConsumeOptions::builder()
+    .auto_ack(true)
+    .build();
+
+// Fairness queue
+let opts = ConsumeOptions::builder()
+    .fairness(true)
+    .build();
+
+// Custom loop wait
+let opts = ConsumeOptions::builder()
+    .consume_wait(Duration::from_millis(100))
+    .build();
+
+// Delegated acknowledgment
+let opts = ConsumeOptions::builder()
+    .handler_ack(false)
+    .build();
+```
+
+<Warning>
+`auto_ack` and manual `acknowledge`/`reject` are mutually exclusive; attempting both will result in an error. 
+</Warning>
+
+<Tip>
+Setting `handler_ack = false` is useful when the handler spawns a long‑running background task and you want acknowledgment to occur later.
+</Tip>

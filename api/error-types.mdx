@@ -1,0 +1,115 @@
+---
+title: "BroccoliError: Error Type Reference"
+sidebarTitle: "Error Types"
+description: "Complete reference for the BroccoliError enum used across all Broccoli operations. Documents every variant, when it occurs, and how to handle it."
+---
+
+All fallible operations in Broccoli return `Result<T, BroccoliError>`. `BroccoliError` implements `std::error::Error` via the `thiserror` crate, giving each variant a human‑readable description.
+
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum BroccoliError {
+    #[error("Broker error: {0}")]
+    Broker(String),
+
+    #[error("Broker error: non-idempotent operation {0}")]
+    BrokerNonIdempotentOp(String),
+
+    #[error("Broker error: non-idempotent retriable operation {0}")]
+    BrokerNonIdempotentRetriableOp(String),
+
+    #[error("Failed to publish message: {0}")]
+    Publish(String),
+
+    #[error("Failed to consume message: {0}")]
+    Consume(String),
+
+    #[error("Failed to acknowledge message: {0}")]
+    Acknowledge(String),
+
+    #[error("Failed to reject message: {0}")]
+    Reject(String),
+
+    #[error("Failed to cancel message: {0}")]
+    Cancel(String),
+
+    #[error("Failed to get message position: {0}")]
+    GetMessagePosition(String),
+
+    #[error("Serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
+
+    #[cfg(feature = "redis")]
+    #[error("Redis error: {0}")]
+    Redis(#[from] redis::RedisError),
+
+    #[cfg(feature = "surrealdb")]
+    #[error("SurrealDB error: {0}")]
+    SurrealDB(#[from] surrealdb::Error),
+
+    #[error("Job error: {0}")]
+    Job(String),
+
+    #[error("Queue status error: {0}")]
+    QueueStatus(String),
+
+    #[error("Connection timeout after {0} retries")]
+    ConnectionTimeout(u32),
+
+    #[error("Feature not implemented")]
+    NotImplemented,
+}
+```
+
+### Variant Details
+
+- **`Broker(String)`** – Errors during broker connection or pool initialization (e.g., network failures). Handle by retrying or surfacing to the user.
+- **`BrokerNonIdempotentOp(String)`** – SurrealDB concurrent read conflict; typically logged and ignored because the operation is safe to continue.
+- **`BrokerNonIdempotentRetriableOp(String)`** – SurrealDB concurrent write conflict; you may retry the operation.
+- **`Publish(String)`** – Message serialization or broker send failure. Usually propagated with `?`.
+- **`Consume(String)`** – Failure retrieving a message from the broker.
+- **`Acknowledge(String)`** – Failure removing a message from the processing queue.
+- **`Reject(String)`** – Failure moving a message to the retry or dead‑letter queue.
+- **`Cancel(String)`** – Failure removing a message by ID.
+- **`GetMessagePosition(String)`** – Failure looking up a message's position (unsupported on some backends).
+- **`Serialization(serde_json::Error)`** – JSON (de)serialization issues.
+- **`Redis(redis::RedisError)`** – Raw Redis errors (only compiled with the `redis` feature).
+- **`SurrealDB(surrealdb::Error)`** – Raw SurrealDB errors (only compiled with the `surrealdb` feature).
+- **`Job(String)`** – Generic job processing error.
+- **`QueueStatus(String)`** – Management API failure when querying queue status.
+- **`ConnectionTimeout(u32)`** – Timeout after the configured number of retries; the inner value is the retry count.
+- **`NotImplemented`** – Feature not available on the current backend (e.g., message position on RabbitMQ).
+
+### Common Match Example
+
+```rust
+match err {
+    BroccoliError::Broker(e) => eprintln!("Broker error: {e}"),
+    BroccoliError::Publish(e) => eprintln!("Publish failed: {e}"),
+    BroccoliError::Consume(e) => eprintln!("Consume failed: {e}"),
+    BroccoliError::Serialization(e) => eprintln!("Serialization error: {e}"),
+    #[cfg(feature = "redis")]
+    BroccoliError::Redis(e) => eprintln!("Redis error: {e}"),
+    #[cfg(feature = "surrealdb")]
+    BroccoliError::SurrealDB(e) => eprintln!("SurrealDB error: {e}"),
+    _ => eprintln!("Other error: {err}"),
+}
+```
+
+### Propagating Errors with `?`
+
+```rust
+async fn publish_message(broker: &impl Broker, msg: &MyPayload) -> Result<(), BroccoliError> {
+    let internal = InternalBrokerMessage::new(...);
+    broker.publish("my_queue", None, &[internal], None).await?;
+    Ok(())
+}
+```
+
+<Tip>
+`BrokerNonIdempotentOp` is expected when multiple SurrealDB consumers read the same topic concurrently – it is not a bug, just a concurrency warning.
+</Tip>
+
+<Note>
+The `Redis` and `SurrealDB` variants are only compiled when the corresponding Cargo features are enabled.
+</Note>

@@ -1,47 +1,184 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Get Started with Broccoli Queue"
+sidebarTitle: "Quickstart"
+description: "Build a working Broccoli producer and consumer in Rust in under five minutes, using Redis as the message broker backend."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
-
-## Prerequisites
-
-Before you begin, you must have:
-
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
-
-## Get started
+Get up and running with Broccoli in just a few minutes. The example below shows a simple producer that publishes jobs to a Redis queue and a consumer that processes them.
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Prerequisites">
+    Ensure you have a Redis instance running locally and a recent Rust toolchain installed.
 
     ```bash
-    npm install your-package
+    docker run -p 6379:6379 redis
+    rustup update
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+  <Step title="Add to Cargo.toml">
+    Add `broccoli_queue` with the Redis feature enabled:
 
-    ```bash
-    your-cli init
+    ```toml Cargo.toml
+    [dependencies]
+    broccoli_queue = { version = "0.4.6", features = ["redis"] }
+    tokio = { version = "1", features = ["full"] }
+    serde = { version = "1", features = ["derive"] }
     ```
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+  <Step title="Define a payload">
+    Create a struct for your message payload and derive the necessary traits:
 
-    ```bash
-    your-cli start
+    ```rust
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    struct JobPayload {
+        id: String,
+        task_name: String,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    ```
+  </Step>
+  <Step title="Create the queue">
+    Build a `BroccoliQueue` pointing at your Redis server:
+
+    ```rust
+    use broccoli_queue::queue::BroccoliQueue;
+
+    let queue = BroccoliQueue::builder("redis://localhost:6379")
+        .pool_connections(5)
+        .failed_message_retry_strategy(Default::default())
+        .build()
+        .await?;
+    ```
+  </Step>
+  <Step title="Publish a message">
+    Create a payload and publish it to a topic called `jobs`:
+
+    ```rust
+    let payload = JobPayload {
+        id: "job-1".to_string(),
+        task_name: "process_data".to_string(),
+        created_at: chrono::Utc::now(),
+    };
+
+    queue.publish("jobs", None, &payload, None).await?;
+    ```
+  </Step>
+  <Step title="Consume messages">
+    Spin up a worker that processes messages from the `jobs` queue:
+
+    ```rust
+    use broccoli_queue::brokers::broker::BrokerMessage;
+
+    queue
+        .process_messages(
+            "jobs",
+            Some(4), // number of concurrent workers
+            None,
+            |msg: BrokerMessage<JobPayload>| async move {
+                println!("Processing job: {} - {}", msg.payload.id, msg.payload.task_name);
+                Ok(())
+            },
+        )
+        .await?;
     ```
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## Complete Producer Example
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+The following is a full producer binary adapted from `examples/publisher.rs`:
+
+```rust src/bin/producer.rs
+use broccoli_queue::{
+    queue::{BroccoliQueue, PublishOptions},
+    error::BroccoliError,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct JobPayload {
+    id: String,
+    task_name: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[tokio::main]
+async fn main() -> Result<(), BroccoliError> {
+    let queue = BroccoliQueue::builder("redis://localhost:6379")
+        .pool_connections(5)
+        .failed_message_retry_strategy(Default::default())
+        .build()
+        .await?;
+
+    let payload = JobPayload {
+        id: "job-1".to_string(),
+        task_name: "process_data".to_string(),
+        created_at: chrono::Utc::now(),
+    };
+
+    // Publish immediately
+    queue.publish("jobs", None, &payload, None).await?;
+
+    // Publish a batch
+    let batch = vec![
+        JobPayload { id: "job-2".into(), task_name: "generate_report".into(), created_at: chrono::Utc::now() },
+        JobPayload { id: "job-3".into(), task_name: "send_email".into(), created_at: chrono::Utc::now() },
+    ];
+    queue.publish_batch("jobs", None, batch, None).await?;
+
+    Ok(())
+}
+```
+
+## Complete Consumer Example
+
+The following is a full consumer binary adapted from `examples/consumer.rs`:
+
+```rust src/bin/consumer.rs
+use broccoli_queue::{
+    queue::BroccoliQueue,
+    brokers::broker::BrokerMessage,
+    error::BroccoliError,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct JobPayload {
+    id: String,
+    task_name: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn process_job(job: JobPayload) -> Result<(), BroccoliError> {
+    println!("Processing job: {} ({})", job.id, job.task_name);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let queue = BroccoliQueue::builder("redis://localhost:6379")
+        .pool_connections(5)
+        .failed_message_retry_strategy(Default::default())
+        .build()
+        .await?;
+
+    queue
+        .process_messages(
+            "jobs",
+            Some(4),
+            None,
+            |msg: BrokerMessage<JobPayload>| async move {
+                process_job(msg.payload).await
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+```
+
+<Note>
+To switch to a different backend, change the URL scheme (`amqp://` for RabbitMQ, `ws://` for SurrealDB remote, `mem://` for SurrealDB in-memory) and enable the corresponding feature flag in `Cargo.toml`.
+</Note>

@@ -1,0 +1,69 @@
+---
+title: "PublishOptions API Reference"
+sidebarTitle: "PublishOptions"
+description: "API reference for PublishOptions and PublishOptionsBuilder. Documents TTL, message priority, delivery delay, and scheduled_at for Broccoli messages."
+---
+
+`PublishOptions` controls optional delivery parameters for messages such as time‑to‑live, priority, and scheduling.
+
+## Struct fields
+
+| Field | Type | Description |
+|---|---|---|
+| <ResponseField>`ttl: Option<Duration>`</ResponseField> | Optional time‑to‑live after which the message is discarded. |
+| <ResponseField>`priority: Option<u8>`</ResponseField> | Optional priority (1 = highest, 5 = lowest). Defaults to `5` if `None`. |
+| <ResponseField>`delay: Option<Duration>`</ResponseField> | Optional relative delay before the message becomes available. |
+| <ResponseField>`scheduled_at: Option<OffsetDateTime>`</ResponseField> | Optional absolute time when the message should be delivered. |
+
+All fields default to `None`, meaning no TTL, lowest priority, and immediate delivery.
+
+## Builder
+
+`PublishOptions::builder() -> PublishOptionsBuilder`
+
+### Builder methods
+
+| Method | Description |
+|---|---|
+| <ParamField>`ttl(duration: Duration) -> Self`</ParamField> | Sets the TTL. |
+| <ParamField>`delay(duration: Duration) -> Self`</ParamField> | Sets a relative delay. |
+| <ParamField>`schedule_at(time: OffsetDateTime) -> Self`</ParamField> | Sets an absolute delivery time. |
+| <ParamField>`priority(priority: u8) -> Self`</ParamField> | Sets the priority; panics if not in `1..=5`. |
+| <ParamField>`build() -> PublishOptions`</ParamField> | Consumes the builder and returns a `PublishOptions` instance. |
+
+### Example usage
+
+```rust
+use broccoli_queue::queue::PublishOptions;
+use time::{Duration, OffsetDateTime};
+
+// Only priority
+let opts = PublishOptions::builder()
+    .priority(2)
+    .build();
+
+// Only delay
+let opts = PublishOptions::builder()
+    .delay(Duration::seconds(30))
+    .build();
+
+// Scheduled delivery
+let opts = PublishOptions::builder()
+    .schedule_at(OffsetDateTime::now_utc() + Duration::minutes(5))
+    .build();
+
+// Combined
+let opts = PublishOptions::builder()
+    .priority(1)
+    .delay(Duration::seconds(10))
+    .ttl(Duration::minutes(10))
+    .build();
+```
+
+<Tip>
+**Note**: `priority()` panics if the value is outside `1..=5`.
+</Tip>
+
+<Warning>
+Both `delay` and `scheduled_at` require that the queue be built with `enable_scheduling(true)`. Otherwise they are ignored.
+</Warning>

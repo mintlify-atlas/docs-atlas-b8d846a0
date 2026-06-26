@@ -1,0 +1,64 @@
+---
+title: "RetryStrategy API Reference"
+sidebarTitle: "RetryStrategy"
+description: "API reference for RetryStrategy. Configure maximum retry attempts and enable or disable automatic retry for failed messages in Broccoli."
+---
+
+`RetryStrategy` determines how Broccoli handles failed messages, specifying whether to retry them and how many attempts are permitted.
+
+## Struct fields
+
+| Field | Type | Description |
+|---|---|---|
+| <ResponseField>`retry_failed: bool`</ResponseField> | Whether failed messages should be automatically retried. Defaults to `true`. |
+| <ResponseField>`attempts: Option<u8>`</ResponseField> | Maximum number of retry attempts. `None` defaults to `3`. |
+
+## Constructors & builder methods
+
+| Method | Description |
+|---|---|
+| <ParamField>`RetryStrategy::new() -> Self`</ParamField> | Creates a new instance with the default configuration (3 attempts, retries enabled). |
+| <ParamField>`RetryStrategy::default() -> Self`</ParamField> | Alias for `new()`. |
+| <ParamField>`with_attempts(attempts: u8) -> Self`</ParamField> | Sets a custom maximum number of retry attempts. |
+| <ParamField>`retry_failed(retry_failed: bool) -> Self`</ParamField> | Enables (`true`) or disables (`false`) automatic retry. |
+
+These methods are `const` and can be chained:
+
+```rust
+let strategy = RetryStrategy::new()
+    .with_attempts(5)
+    .retry_failed(false);
+```
+
+## Usage in `BroccoliQueueBuilder`
+
+`BroccoliQueueBuilder::failed_message_retry_strategy(strategy)` accepts a `RetryStrategy` to configure the queue's behaviour.
+
+```rust
+let queue = BroccoliQueue::builder("redis://localhost:6379")
+    .failed_message_retry_strategy(RetryStrategy::default())
+    .build()
+    .await?;
+```
+
+## Behaviour explanation
+
+- **`retry_failed = false`**: On the first failure a message is moved directly to the `{topic}_failed` queue; no further attempts are made.
+- **`retry_failed = true`**: The message is re‑queued up to `attempts` times. After exceeding the limit, the message is moved to `{topic}_failed`.
+
+## Examples
+
+```rust
+// Default behaviour – 3 attempts, retries enabled
+let default = RetryStrategy::default();
+
+// Custom attempts – retry up to 7 times
+let custom = RetryStrategy::new().with_attempts(7);
+
+// Disable automatic retries entirely
+let no_retry = RetryStrategy::new().retry_failed(false);
+```
+
+<Tip>
+`Default::default()` is the simplest way to obtain the common 3‑attempt retry behaviour.
+</Tip>

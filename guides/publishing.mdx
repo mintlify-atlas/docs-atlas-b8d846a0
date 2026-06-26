@@ -1,0 +1,72 @@
+---
+title: "Publishing Messages with Broccoli Queue"
+sidebarTitle: "Publishing"
+description: "Learn how to publish single messages, batch messages, and use PublishOptions to set priority, TTL, delay, and scheduled delivery time in Broccoli."
+---
+
+Publishing is the first step in using **Broccoli Queue**.  The crate provides a thin, async‑friendly API that works the same across Redis, RabbitMQ and SurrealDB back‑ends.
+
+### Single‑message publish
+
+```rust
+use broccoli_queue::{queue::BroccoliQueue, PublishOptions};
+
+let payload = JobPayload { /* … */ };
+let published = queue
+    .publish("jobs", None, &payload, None)
+    .await?; // returns `BrokerMessage<JobPayload>`
+```
+
+* `topic` – the logical queue name.
+* `disambiguator` – `None` for a normal queue; `Some("tenant-id")` for a *fairness* queue (see the fairness section in the management guide).
+* Returns a `BrokerMessage<T>` containing the generated `task_id`.
+
+### Batch publish
+
+```rust
+let jobs = vec![job1, job2];
+let published = queue
+    .publish_batch("jobs", None, jobs, None)
+    .await?; // Vec<BrokerMessage<JobPayload>>
+```
+
+### PublishOptions – fine‑grained control
+
+```rust
+use time::{Duration, OffsetDateTime};
+
+let opts = PublishOptions::builder()
+    .ttl(Duration::seconds(300))
+    .priority(2)
+    .delay(Duration::seconds(30))
+    .schedule_at(OffsetDateTime::now_utc() + Duration::seconds(120))
+    .build();
+```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `ttl` | `Option<Duration>` | Message expires after this duration.
+| `priority` | `Option<u8>` | 1 (highest) … 5 (lowest). Panics if outside the range.
+| `delay` | `Option<Duration>` | Relative delay before the message becomes visible.
+| `scheduled_at` | `Option<OffsetDateTime>` | Absolute delivery time.
+
+<Warning>
+Both `delay` and `scheduled_at` require the queue builder to have **scheduling enabled** (`BroccoliQueue::builder(url).enable_scheduling(true)`) and the underlying broker must support scheduling (Redis does natively; RabbitMQ needs the `rabbitmq_delayed_message_exchange` plugin).
+</Warning>
+
+### Example: publishing with options
+
+```rust
+let opts = PublishOptions::builder()
+    .priority(1)
+    .delay(Duration::seconds(15))
+    .build();
+
+queue.publish("jobs", None, &payload, Some(opts)).await?;
+```
+
+The message will be delivered after a 15‑second delay with the highest priority.
+
+---
+
+Use the **PublishOptions** builder to tweak TTL, priority, delays or exact scheduling.  Keep in mind the backend constraints and enable scheduling on the queue builder when needed.

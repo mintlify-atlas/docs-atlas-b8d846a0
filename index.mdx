@@ -1,20 +1,116 @@
 ---
-title: "Introduction"
-description: "Welcome to your project"
+title: "Broccoli: Async Message Queue for Rust"
+sidebarTitle: "Home"
+description: "Broccoli is a robust, type-safe message queue library for Rust applications. Backed by Redis, RabbitMQ, or SurrealDB, it's the Rust alternative to Celery."
 ---
 
-Write a short description of your product here. What it does, who it's for, and what they can accomplish with it.
+Broccoli is a high-performance, async-first message queue library for Rust, built on [Tokio](https://tokio.rs). It provides a unified API across multiple broker backends — Redis, RabbitMQ, and SurrealDB — so you can publish, consume, and process jobs with full type safety and configurable retry strategies, all without writing boilerplate.
 
-<Tip>
-  Ready to make this your own? Start by editing this page. Update your `docs.json` file to customize your site. Then fill out the [Quickstart](/quickstart) page.
-</Tip>
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Build a producer and consumer in under five minutes.
+  </Card>
+  <Card title="Installation" icon="box" href="/installation">
+    Add Broccoli to your Cargo project and choose a backend feature.
+  </Card>
+  <Card title="Core Concepts" icon="lightbulb" href="/concepts/queue">
+    Understand queues, messages, retry strategies, and fairness.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/broccoli-queue">
+    Full type signatures for every public struct and method.
+  </Card>
+</CardGroup>
 
-<Card title="Quickstart" icon="rocket" href="/quickstart">
-  This card links to the quickstart page in your project.
-</Card>
-<Card title="Components" icon="puzzle-piece" href="https://mintlify.com/docs/components">
-  Add cards, callouts, steps, tabs, and more to design and structure your pages.
-</Card>
-<Card title="Settings" icon="gear" href="https://mintlify.com/docs/organize/settings">
-  Set your site name, branding, and navigation in the `docs.json` file.
-</Card>
+## Why Broccoli?
+
+Broccoli brings Celery-style job queuing to Rust — with all the ergonomics you'd expect from a modern async library and none of the runtime overhead. It's designed for teams who want reliable background processing with minimal ceremony.
+
+<CardGroup cols={3}>
+  <Card title="Multi-Backend" icon="server">
+    Switch between Redis, RabbitMQ, and SurrealDB by changing a single URL — the API stays identical.
+  </Card>
+  <Card title="Type-Safe" icon="shield-check">
+    Messages are generic over your payload type. Serde handles serialization; the compiler catches mistakes.
+  </Card>
+  <Card title="Built for Async" icon="bolt">
+    Powered by Tokio. Publish and consume with `async/await`. Concurrent processing with configurable worker counts.
+  </Card>
+  <Card title="Retry Strategies" icon="arrow-rotate-left">
+    Automatic retry on failure with configurable attempt limits. Dead-letter queues for messages that exhaust retries.
+  </Card>
+  <Card title="Message Scheduling" icon="clock">
+    Delay message delivery or schedule it for a specific time. Supported by Redis and RabbitMQ (with plugin).
+  </Card>
+  <Card title="Fairness Queues" icon="scale-balanced">
+    Partition messages by disambiguator for per-tenant or per-resource fair scheduling.
+  </Card>
+</CardGroup>
+
+## Get Started
+
+<Steps>
+  <Step title="Add the dependency">
+    Add `broccoli_queue` to your `Cargo.toml` with the backend feature you need.
+
+    ```toml Cargo.toml
+    [dependencies]
+    broccoli_queue = { version = "0.4", features = ["redis"] }
+    tokio = { version = "1", features = ["full"] }
+    serde = { version = "1", features = ["derive"] }
+    ```
+  </Step>
+  <Step title="Define your message type">
+    Derive `Serialize`, `Deserialize`, and `Clone` on the struct you want to queue.
+
+    ```rust
+    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+    struct Job {
+        id: String,
+        task: String,
+    }
+    ```
+  </Step>
+  <Step title="Create a queue and publish">
+    Build a `BroccoliQueue` with your broker URL and publish a message.
+
+    ```rust
+    use broccoli_queue::queue::BroccoliQueue;
+
+    let queue = BroccoliQueue::builder("redis://localhost:6379")
+        .pool_connections(5)
+        .build()
+        .await?;
+
+    queue.publish("jobs", None, &Job { id: "1".into(), task: "process".into() }, None).await?;
+    ```
+  </Step>
+  <Step title="Process messages">
+    Consume messages with a handler function that runs concurrently across multiple workers.
+
+    ```rust
+    use broccoli_queue::brokers::broker::BrokerMessage;
+
+    queue.process_messages("jobs", Some(4), None, |msg: BrokerMessage<Job>| async move {
+        println!("Processing: {:?}", msg.payload);
+        Ok(())
+    }).await?;
+    ```
+  </Step>
+</Steps>
+
+## Explore the Docs
+
+<CardGroup cols={2}>
+  <Card title="Backends" icon="database" href="/backends/redis">
+    Configure Redis, RabbitMQ, and SurrealDB backends.
+  </Card>
+  <Card title="Publishing Guide" icon="paper-plane" href="/guides/publishing">
+    Single messages, batches, priorities, and delayed delivery.
+  </Card>
+  <Card title="Consuming Guide" icon="inbox" href="/guides/consuming">
+    Blocking consume, non-blocking try_consume, and batch consume.
+  </Card>
+  <Card title="Error Handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Handle BroccoliError variants and build resilient consumers.
+  </Card>
+</CardGroup>

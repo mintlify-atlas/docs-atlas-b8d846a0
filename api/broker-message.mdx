@@ -1,0 +1,65 @@
+---
+title: "BrokerMessage<T> API Reference"
+sidebarTitle: "BrokerMessage"
+description: "API reference for BrokerMessage<T>, the typed message envelope used by Broccoli. Documents fields, the new() constructor, and conversion from InternalBrokerMessage."
+---
+
+`BrokerMessage<T>` is the high‑level, typed envelope that users work with when publishing or consuming messages.
+
+## Struct definition
+
+| Field | Type | Description |
+|---|---|---|
+| <ResponseField>`task_id: uuid::Uuid`</ResponseField> | Unique identifier for the message, generated automatically. |
+| <ResponseField>`payload: T`</ResponseField> | The user‑provided payload, of generic type `T`. |
+| <ResponseField>`attempts: u8`</ResponseField> | Number of processing attempts made; starts at `0`. |
+| <ResponseField>`disambiguator: Option<String>`</ResponseField> | Optional partitioning key used for fairness queues. |
+| <ResponseField>`metadata: Option<HashMap<String, MetadataTypes>>`</ResponseField> | Internal metadata (not serialized). |
+
+The struct is defined in `src/brokers/broker.rs` and requires `T: Clone + Serialize + DeserializeOwned`.
+
+## Constructor
+
+```rust
+pub fn new(payload: T, disambiguator: Option<String>) -> Self
+```
+Creates a new `BrokerMessage` with:
+- a freshly generated `uuid::Uuid::new_v4()` as `task_id`
+- `attempts` set to `0`
+- the provided `payload` and optional `disambiguator`
+
+```rust
+let msg = BrokerMessage::new(my_payload, Some("partition-1".to_string()));
+```
+
+## Conversions
+
+### From `BrokerMessage<T>` to `InternalBrokerMessage`
+
+Implemented via `From<BrokerMessage<T>> for InternalBrokerMessage` and `From<&BrokerMessage<T>>`. The conversion serialises the payload to JSON and stores the UUID as a string.
+
+### From `InternalBrokerMessage` to `BrokerMessage<T>`
+
+`InternalBrokerMessage::into_message<T>() -> Result<BrokerMessage<T>, BroccoliError>` deserialises the JSON payload back into the typed `BrokerMessage`.
+
+```rust
+let internal: InternalBrokerMessage = /* received from broker */;
+let typed_msg: BrokerMessage<MyType> = internal.into_message()?;
+```
+
+## Example – creating and publishing a message manually
+
+```rust
+use broccoli_queue::brokers::broker::{BrokerMessage, InternalBrokerMessage};
+use uuid::Uuid;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Job { id: u32, name: String }
+
+let payload = Job { id: 42, name: "example".into() };
+let msg = BrokerMessage::new(payload, None);
+
+// Convert to the internal format for the broker API
+let internal: InternalBrokerMessage = (&msg).into();
+// `internal` can now be passed to `Broker::publish` via `BroccoliQueue::publish`.
+```

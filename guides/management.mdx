@@ -1,0 +1,95 @@
+---
+title: "Queue Management and Status Inspection"
+sidebarTitle: "Management"
+description: "Use the Broccoli management feature to inspect queue size, processing counts, and failed message counts. Requires enabling the management Cargo feature."
+---
+
+Broccoli provides a **management** API (behind the `management` Cargo feature) that lets you query the state of queues, including size, processing load and failed messages.  This is useful for health‑checks, dashboard widgets, or auto‑scaling decisions.
+
+## Enabling the feature
+
+Add the `management` feature to your `Cargo.toml` dependency:
+
+```toml
+broccoli_queue = { version = "0.4", features = ["redis", "management"] }
+```
+
+Only Redis and RabbitMQ back‑ends implement the full management interface; SurrealDB currently lacks per‑queue statistics.
+
+## Queue size (available without the feature)
+
+```rust
+let sizes = queue.size("jobs").await?; // HashMap<String, u64>
+println!("Queue size: {}", sizes.get("jobs").unwrap_or(&0));
+```
+
+The returned map contains a key for each disambiguator queue (fairness) or just the main queue name.
+
+## Detailed queue status
+
+```rust
+let status = queue
+    .queue_status("jobs".to_string(), None)
+    .await?; // QueueStatus
+```
+
+`QueueStatus` fields:
+
+- `name` – queue name.
+- `queue_type` – `QueueType` enum (`Main`, `Processing`, `Failed`, `Fairness`).
+- `size` – total messages in the main queue.
+- `processing` – number of messages currently being processed.
+- `failed` – messages in the failed queue.
+- `disambiguator_count` – for fairness queues, how many distinct disambiguators exist.
+
+### QueueType enum
+
+```rust
+pub enum QueueType {
+    Main,
+    Processing,
+    Failed,
+    Fairness,
+}
+```
+
+## Fairness queue status
+
+When using fairness queues (Redis only), pass a disambiguator to get per‑tenant metrics:
+
+```rust
+// Aggregate view – disambiguator = None
+let agg = queue.queue_status("jobs".to_string(), None).await?;
+// Specific tenant view
+let tenant = queue
+    .queue_status("jobs".to_string(), Some("tenant‑123".to_string()))
+    .await?;
+```
+
+If `disambiguator` is `None`, the `QueueStatus` will report the aggregate queue (type `Fairness`).  Providing a specific disambiguator returns the sub‑queue’s stats.
+
+## Example: health‑check
+
+```rust
+use broccoli_queue::queue::BroccoliQueue;
+
+async fn check_health(queue: &BroccoliQueue) -> Result<(), BroccoliError> {
+    let status = queue.queue_status("jobs".to_string(), None).await?;
+    if status.failed > 0 {
+        return Err(BroccoliError::QueueStatus("failed messages present".into()));
+    }
+    Ok(())
+}
+```
+
+## Important notes
+
+<Warning>
+`queue_status` is only implemented for Redis and RabbitMQ.  Attempting to call it on SurrealDB will return a `NotImplemented` error.
+</Warning>
+
+Also, calling `queue_status` with an empty queue name is considered an error to avoid accidental `KEYS *` scans.
+
+---
+
+The management API gives you visibility into queue health and enables automated scaling or alerting based on real‑time metrics.

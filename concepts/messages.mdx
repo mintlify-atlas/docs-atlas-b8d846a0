@@ -1,0 +1,83 @@
+---
+title: "BrokerMessage: Type-Safe Message Envelopes"
+sidebarTitle: "Messages"
+description: "Every message in Broccoli is wrapped in a BrokerMessage<T> envelope that carries the payload, a unique task ID, attempt count, and optional disambiguator."
+---
+
+Messages flowing through Broccoli are never raw data – they are wrapped in a `BrokerMessage<T>` struct that provides metadata required for reliable delivery, retries, and fairness queues.
+
+```rust
+use broccoli_queue::brokers::broker::BrokerMessage;
+```
+
+### Struct fields (source)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `task_id` | `uuid::Uuid` | Unique identifier for the message; used for acknowledgements and tracking. |
+| `payload` | `T` | Your typed payload. The type `T` must implement `Clone + Serialize + DeserializeOwned`. |
+| `attempts` | `u8` | Number of processing attempts that have been made. Incremented each time the message is rejected. |
+| `disambiguator` | `Option<String>` | Optional string used by fairness queues to partition messages per tenant or job. |
+| `metadata` | `Option<HashMap<String, MetadataTypes>>` | Internal map for broker‑specific metadata (e.g., priority). It is not part of the public API. |
+
+### Payload requirements
+
+The payload type `T` must implement the following traits:
+
+```rust
+use serde::{Serialize, de::DeserializeOwned};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct MyPayload {
+    field: String,
+    count: i32,
+}
+```
+
+### Creating a message manually
+
+If you need to construct a message yourself (for testing or special flows), use the `new` constructor:
+
+```rust
+let msg = BrokerMessage::new(MyPayload { field: "hi".into(), count: 42 }, Some("tenant-1".to_string()));
+```
+
+The builder sets `task_id` to a new UUID and `attempts` to `0`.
+
+### Consuming a message
+
+When you call `queue.consume::<MyPayload>(topic, Some(options)).await?`, the library returns a `BrokerMessage<MyPayload>`.
+
+```rust
+let msg = queue.consume::<MyPayload>("jobs", None).await?;
+println!("Message {} for {} attempts", msg.task_id, msg.attempts);
+```
+
+You can access the fields directly:
+
+* `msg.task_id` – the UUID.
+* `msg.payload` – the deserialized payload instance.
+* `msg.attempts` – how many times the broker has tried to deliver this message.
+* `msg.disambiguator` – the optional fairness identifier.
+
+### Internal representation
+
+`BrokerMessage<T>` is converted to an `InternalBrokerMessage` before being sent over the wire. The conversion serialises the payload to JSON and stores the UUID as a string. Users never interact with `InternalBrokerMessage` directly – it is an implementation detail of the broker adapters.
+
+### Deserialization step
+
+The `into_message::<T>()` method on `InternalBrokerMessage` performs the JSON deserialization back into a `BrokerMessage<T>`. This step is invoked automatically by the queue's `consume` method, so you normally don't call it yourself.
+
+---
+
+```rust
+// Internally, this looks like:
+let internal: InternalBrokerMessage = msg.clone().into();
+let deserialized: BrokerMessage<MyPayload> = internal.into_message()?;
+```
+
+---
+
+<Note>
+`BrokerMessage` handles all the bookkeeping needed for reliable processing, retries, and fairness. The user‑visible API is deliberately simple – you only need to define a payload type that satisfies the trait bounds.
+</Note>

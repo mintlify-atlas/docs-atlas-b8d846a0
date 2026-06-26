@@ -1,0 +1,92 @@
+---
+title: "Installing broccoli_queue in Your Rust Project"
+sidebarTitle: "Installation"
+description: "Add broccoli_queue to your Cargo project. Choose from Redis, RabbitMQ, or SurrealDB feature flags to select your broker backend."
+---
+
+Broccoli is published on **crates.io** as `broccoli_queue` (current version **0.4.6**). It can be added to any Rust project that uses Cargo. The crate ships with optional feature flags that enable the specific broker you need.
+
+## Feature Flags
+
+| Feature | Description |
+|---|---|
+| `redis` (default) | Redis backend via `bb8-redis` and `redis` crates |
+| `rabbitmq` | RabbitMQ backend via `lapin`, `deadpool`, and `deadpool-lapin` |
+| `surrealdb` | SurrealDB backend via the `surrealdb` crate |
+| `management` | Enables the management API (`queue_status`) — adds `derive_more` dependency |
+| `test-fairness` | Helper utilities for testing fairness queues |
+
+<Warning>
+At least one broker feature (`redis`, `rabbitmq`, or `surrealdb`) must be enabled — the crate will fail to compile otherwise. The default feature set includes `redis`.
+</Warning>
+
+## Adding the Crate
+
+The simplest installation uses the default Redis feature:
+
+```toml Cargo.toml
+[dependencies]
+broccoli_queue = "0.4.6"
+```
+
+Use `default-features = false` to choose a different backend:
+
+```toml Cargo.toml
+[dependencies]
+broccoli_queue = { version = "0.4.6", default-features = false, features = ["rabbitmq"] }
+```
+
+### Common Feature Combinations
+
+<CodeGroup>
+
+```toml Redis only (default)
+[dependencies]
+broccoli_queue = { version = "0.4.6" }
+```
+
+```toml RabbitMQ only
+[dependencies]
+broccoli_queue = { version = "0.4.6", default-features = false, features = ["rabbitmq"] }
+```
+
+```toml SurrealDB only
+[dependencies]
+broccoli_queue = { version = "0.4.6", default-features = false, features = ["surrealdb"] }
+```
+
+```toml All brokers
+[dependencies]
+broccoli_queue = { version = "0.4.6", features = ["redis", "rabbitmq", "surrealdb"] }
+```
+
+```toml With management API
+[dependencies]
+broccoli_queue = { version = "0.4.6", features = ["redis", "management"] }
+```
+
+</CodeGroup>
+
+## Required Runtime Dependencies
+
+Broccoli relies on Tokio and Serde for async execution and payload serialization:
+
+```toml Cargo.toml
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+```
+
+These are not pulled in automatically — add them explicitly to your `Cargo.toml`.
+
+## docs.rs Configuration
+
+The `broccoli_queue` crate on docs.rs is built with `all-features = true` so all API items appear in the generated documentation:
+
+```toml Cargo.toml
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+```
+
+Once added, use `BroccoliQueue::builder("redis://…")` (or the appropriate URL for your chosen backend) to start using the library.

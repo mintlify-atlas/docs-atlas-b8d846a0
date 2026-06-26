@@ -1,0 +1,119 @@
+---
+title: "Consuming Messages from Broccoli Queues"
+sidebarTitle: "Consuming"
+description: "Explore all Broccoli consume patterns: blocking consume, non-blocking try_consume, batch consume, and concurrent process_messages with custom handlers."
+---
+
+Consuming messages is where your workers retrieve payloads from the queue, process them, and acknowledge or reject them.  The `BroccoliQueue` API offers both low‑level consume calls and high‑level worker loops.
+
+## Basic consume methods
+
+### `consume()` – blocking
+
+```rust
+let msg = queue.consume::<JobPayload>("jobs", None).await?;
+```
+
+Blocks until a message is available.  The returned `BrokerMessage<T>` is **not** auto‑acknowledged.
+
+### `try_consume()` – non‑blocking
+
+```rust
+if let Some(msg) = queue.try_consume::<JobPayload>("jobs", None).await? {
+    // handle msg
+}
+```
+
+Returns `Option<BrokerMessage<T>>`; `None` means the queue is empty.
+
+### `consume_batch()` – blocking batch
+
+```rust
+let msgs = queue
+    .consume_batch::<JobPayload>("jobs", 10, time::Duration::seconds(5), None)
+    .await?; // Vec<BrokerMessage<JobPayload>>
+```
+
+Blocks until `batch_size` messages are received or the timeout elapses.
+
+### `try_consume_batch()` – non‑blocking batch
+
+```rust
+let msgs = queue
+    .try_consume_batch::<JobPayload>("jobs", 10, None)
+    .await?; // up to 10 messages
+```
+
+Returns whatever is immediately available.
+
+## ConsumeOptions
+
+```rust
+use broccoli_queue::queue::ConsumeOptions;
+
+let opts = ConsumeOptions::builder()
+    .auto_ack(false)
+    .fairness(true)
+    .consume_wait(std::time::Duration::from_millis(100))
+    .handler_ack(true)
+    .build();
+```
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `auto_ack` | `Option<bool>` | `false` | If `true`, messages are acknowledged automatically after being returned.
+| `fairness` | `Option<bool>` | `None` | Enables fairness queues (Redis only).
+| `consume_wait` | `Option<std::time::Duration>` | `None` | Sleep between tight loops; useful to allow `tokio::spawn` cancellation.
+| `handler_ack` | `Option<bool>` | `true` | If `false`, you must manually acknowledge inside the handler.
+
+## High‑level worker loops
+
+### `process_messages()`
+
+```rust
+queue.process_messages(
+    "jobs",
+    Some(4),               // concurrency – spawns 4 Tokio tasks
+    None,                  // ConsumeOptions (uses defaults)
+    |msg| async move {
+        // Your business logic
+        handle_job(msg.payload).await
+    },
+).await?;
+```
+
+* `concurrency = None` – single‑threaded sequential loop.
+* `concurrency = Some(n)` – spawns `n` tasks via a `FuturesUnordered` pool.
+* The handler returns `Result<(), BroccoliError>`; on success the message is **auto‑acknowledged** (unless `handler_ack = false`).
+* On handler error the message is **rejected**, triggering retries or moving to the failed queue.
+
+### `process_messages_with_handlers()`
+
+```rust
+queue.process_messages_with_handlers(
+    "jobs",
+    Some(3),
+    None,
+    |msg| async move { handle_job(msg.payload).await },
+    |msg, _res| async move { on_success(msg.payload).await },
+    |msg, err| async move { on_error(msg.payload, err).await },
+).await?;
+```
+
+Provides separate callbacks for success and error handling, allowing custom logging, metrics, or DLQ processing.
+
+## Manual acknowledge / reject / cancel
+
+```rust
+queue.acknowledge("jobs", msg).await?;   // removes from processing queue
+queue.reject("jobs", msg).await?;       // moves to failed queue (or retries)
+queue.cancel("jobs", msg.task_id.to_string()).await?; // deletes entirely
+```
+
+<Tip>
+When running `process_messages` inside a `tokio::spawn` task, set a non‑zero `consume_wait` (e.g., `Duration::from_millis(10)`) so the task can be cleanly cancelled.
+</Tip>
+
+---
+
+These patterns cover most worker use‑cases, from simple polling loops to highly concurrent pipelines.  Choose the appropriate consume method and options based on your throughput and reliability requirements.
